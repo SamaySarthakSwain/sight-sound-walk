@@ -532,21 +532,23 @@ def estimate_fare():
         if distance_km <= 0:
             return jsonify({"error": "Invalid distance"}), 400
 
-        estimated_fare_inr = 0
+        # Realistic Indian cab fare formula for Odisha (Sedan base ₹60 + ₹15/km)
+        # Note: the legacy pickled fare_estimator was trained on USD NYC rides, which
+        # dramatically inflates short Odisha INR trips (~₹3,500 for 15 km), so we bound
+        # any ML output to a realistic Odisha INR corridor.
+        baseline_inr = 60.0 + (distance_km * 15.0)
+        estimated_fare_inr = baseline_inr
 
-        # Try ML model first
         if fare_estimator is not None:
             try:
                 import pandas as pd
                 X_pred = pd.DataFrame({'distance_km': [distance_km]})
-                estimated_fare_usd = float(fare_estimator.predict(X_pred)[0])
-                estimated_fare_inr = estimated_fare_usd * 83
+                raw_usd = float(fare_estimator.predict(X_pred)[0])
+                scaled_inr = raw_usd * 10.0  # recalibrate roughly to INR local tier
+                if baseline_inr * 0.7 <= scaled_inr <= baseline_inr * 1.4:
+                    estimated_fare_inr = (baseline_inr * 0.7) + (scaled_inr * 0.3)
             except Exception as ml_err:
                 print("ML fare estimator error:", ml_err)
-
-        # Realistic Indian cab fare formula fallback: Base Rs 50 + Rs 14/km
-        if estimated_fare_inr <= 0:
-            estimated_fare_inr = 50 + (distance_km * 14.5)
 
         return jsonify({
             "estimated_fare": round(estimated_fare_inr, 2),
@@ -1259,44 +1261,122 @@ def ai_planner():
         except Exception as e:
             print(f"Planner live error, fallback to built-in generator: {e}")
 
-    # Built-in contextual planner
-    itinerary = {
-        "title": f"Explore the Heritage Triangle from {city}",
-        "description": f"A carefully balanced journey through the cultural heart of Odisha, optimized for scenic views, historical depth, and local gastronomy.",
-        "budget": "₹3,500 - ₹5,500 per person (including transit & meals)",
-        "days": [
-            {
-                "day": 1,
-                "title": f"Arrival & Spiritual Awakening in {city}",
-                "activities": [
-                    "09:00 AM: Visit the 11th-century Lingaraj Temple and holy Bindusagar Lake",
-                    "12:30 PM: Traditional Odia lunch featuring Dalma and Kanika",
-                    "03:00 PM: Explore the ancient rock-cut Jain & Buddhist caves of Udayagiri & Khandagiri",
-                    "06:30 PM: Evening stroll at Ekamra Haat for authentic local handicrafts and Pattachitra"
-                ]
-            },
-            {
-                "day": 2,
-                "title": "Sun God Chariot & Coastal Breezes (Konark & Puri)",
-                "activities": [
-                    "07:30 AM: Scenic coastal drive from Bhubaneswar to Konark Sun Temple via Marine Drive",
-                    "10:00 AM: Guided exploration of the UNESCO 24-spoke Sun Temple wheels & sculptures",
-                    "01:00 PM: Coastal seafood meal at Chandrabhaga Beach",
-                    "04:30 PM: Darshan at Jagannath Temple, Puri, followed by famous Khaja sweets and sunset beach walk"
-                ]
-            },
-            {
-                "day": 3,
-                "title": "Artisans, Peace Pagoda & Wildlife",
-                "activities": [
-                    "08:30 AM: Visit Raghurajpur Heritage Crafts Village and meet master Pattachitra painters",
-                    "11:30 AM: Visit Dhauli Shanti Stupa (Peace Pagoda) where Emperor Ashoka renounced warfare",
-                    "02:00 PM: Taste authentic Pahala Rasagola fresh from local highway stalls",
-                    "04:00 PM: Relax at Nandankanan Zoological Park & Botanical Garden"
-                ]
-            }
-        ]
-    }
+    # Contextual built-in planner tailored to user query
+    lq = (query or "").lower()
+    if any(k in lq for k in ["chilika", "dolphin", "mangalajodi", "nature", "bird", "lake"]):
+        itinerary = {
+            "title": "Chilika Lake & Mangalajodi Nature Day Trip",
+            "description": "A serene eco-tourism itinerary from Bhubaneswar to Asia's largest brackish water lagoon, perfect for dolphin spotting and birdwatching.",
+            "budget": "₹1,800 - ₹2,800 per person (boat ride & transit included)",
+            "days": [
+                {
+                    "day": 1,
+                    "title": "Dolphins, Wetlands & Island Views",
+                    "activities": [
+                        "06:00 AM: Early departure toward Mangalajodi wetlands for golden-hour migratory birdwatching",
+                        "09:30 AM: Scenic drive to Satapada (Chilika Lake) and board a guided motor boat",
+                        "11:00 AM: Spot Irrawaddy dolphins near the sea mouth and explore Rajhans Island sandbar",
+                        "01:30 PM: Fresh coastal Odia lunch (crab curry / prawn masala / Dalma) by the lagoon",
+                        "04:00 PM: Visit Kalijai Temple island if boarding from Barkul, then sunset return to Bhubaneswar"
+                    ]
+                }
+            ]
+        }
+    elif any(k in lq for k in ["cuttack", "food", "artisan", "craft", "filigree", "silver"]):
+        itinerary = {
+            "title": "Cuttack Culinary & Artisan Heritage Crawl",
+            "description": "A flavor-packed weekend exploring the Silver City's iconic street food, centuries-old Tarakasi filigree workshops, and historic forts.",
+            "budget": "₹2,200 - ₹3,500 per person (including food stops & crafts)",
+            "days": [
+                {
+                    "day": 1,
+                    "title": "Street Food Icons & Silver City Landmarks",
+                    "activities": [
+                        "08:30 AM: Iconic Cuttack Dahi Bara Aloodum breakfast at Barabati Stadium area",
+                        "10:30 AM: Walk through historic Barabati Fort ruins and moat overlooking the Mahanadi",
+                        "01:00 PM: Traditional Odia thali lunch featuring Machha Besara and Dalma",
+                        "03:30 PM: Visit Nayasarak silver filigree (Tarakasi) artisan workshops",
+                        "06:30 PM: Evening snacks near Mahanadi Barrage & Netaji Birthplace Museum"
+                    ]
+                },
+                {
+                    "day": 2,
+                    "title": "Handloom & Sweet Trail",
+                    "activities": [
+                        "09:00 AM: Stop at Pahala along the highway for warm, melt-in-mouth Rasagola",
+                        "11:00 AM: Excursion to Maniabandha / Nuapatna silk weaving villages or Raghurajpur",
+                        "02:30 PM: Sample Chhena Jhili and Chhena Poda desserts before heading back"
+                    ]
+                }
+            ]
+        }
+    elif any(k in lq for k in ["2 day", "2 days", "two day", "weekend"]) and any(k in lq for k in ["puri", "beach", "temple"]):
+        itinerary = {
+            "title": f"2-Day Sacred Temples & Beach Escape ({city} & Puri)",
+            "description": "An ideal 2-day coastal heritage circuit pairing Bhubaneswar's ancient Kalinga temples with Puri's Golden Beach and Konark Sun Temple.",
+            "budget": "₹2,800 - ₹4,200 per person (including transit & meals)",
+            "days": [
+                {
+                    "day": 1,
+                    "title": f"Temple City Wonders ({city})",
+                    "activities": [
+                        "08:00 AM: Morning darshan at Lingaraj Temple and serene Bindusagar Lake",
+                        "11:00 AM: Admire the ornate torana gateway of Mukteswara & Rajarani Temples",
+                        "01:00 PM: Authentic Odia lunch with Dalma, Saga Bhaja & Pakhala",
+                        "04:00 PM: Sunset panoramic views from Dhauli Shanti Stupa",
+                        "06:30 PM: Evening drive to Puri (approx. 1.5 hrs)"
+                    ]
+                },
+                {
+                    "day": 2,
+                    "title": "Jagannath Puri, Konark & Golden Beach",
+                    "activities": [
+                        "06:30 AM: Sunrise stroll along Puri's Blue Flag Golden Beach",
+                        "09:00 AM: Darshan at Shree Jagannath Temple & taste Mahaprasad / Khaja",
+                        "12:30 PM: Scenic Marine Drive to Konark Sun Temple (UNESCO site)",
+                        "03:30 PM: Relax at Chandrabhaga Beach before evening return"
+                    ]
+                }
+            ]
+        }
+    else:
+        itinerary = {
+            "title": f"Explore the Heritage Triangle from {city}",
+            "description": "A carefully balanced journey through the cultural heart of Odisha, optimized for scenic views, historical depth, and local gastronomy.",
+            "budget": "₹3,500 - ₹5,500 per person (including transit & meals)",
+            "days": [
+                {
+                    "day": 1,
+                    "title": f"Arrival & Spiritual Awakening in {city}",
+                    "activities": [
+                        "09:00 AM: Visit the 11th-century Lingaraj Temple and holy Bindusagar Lake",
+                        "12:30 PM: Traditional Odia lunch featuring Dalma and Kanika",
+                        "03:00 PM: Explore the ancient rock-cut Jain & Buddhist caves of Udayagiri & Khandagiri",
+                        "06:30 PM: Evening stroll at Ekamra Haat for authentic local handicrafts and Pattachitra"
+                    ]
+                },
+                {
+                    "day": 2,
+                    "title": "Sun God Chariot & Coastal Breezes (Konark & Puri)",
+                    "activities": [
+                        "07:30 AM: Scenic coastal drive from Bhubaneswar to Konark Sun Temple via Marine Drive",
+                        "10:00 AM: Guided exploration of the UNESCO 24-spoke Sun Temple wheels & sculptures",
+                        "01:00 PM: Coastal seafood meal at Chandrabhaga Beach",
+                        "04:30 PM: Darshan at Jagannath Temple, Puri, followed by famous Khaja sweets and sunset beach walk"
+                    ]
+                },
+                {
+                    "day": 3,
+                    "title": "Artisans, Peace Pagoda & Wildlife",
+                    "activities": [
+                        "08:30 AM: Visit Raghurajpur Heritage Crafts Village and meet master Pattachitra painters",
+                        "11:30 AM: Visit Dhauli Shanti Stupa (Peace Pagoda) where Emperor Ashoka renounced warfare",
+                        "02:00 PM: Taste authentic Pahala Rasagola fresh from local highway stalls",
+                        "04:00 PM: Relax at Nandankanan Zoological Park & Botanical Garden"
+                    ]
+                }
+            ]
+        }
     return jsonify(itinerary), 200
 
 
@@ -1333,11 +1413,44 @@ def rag_guide():
         except Exception as e:
             print(f"RAG live error, using fallback: {e}")
 
-    # Fallback RAG response with smart keyword matching
+    # Fallback RAG response with rich Odisha phrasebook & topic-matched knowledge base
+    lq = (query or "").lower().strip()
     if mode == "translate":
-        result = f'Translation of "{query}": "Welcome to our sacred land. May your journey bring peace and knowledge."'
+        phrase_map = {
+            "ନମସ୍କାର": "Namaskar (Hello / Greetings)",
+            "ଜୟ ଜଗନ୍ନାଥ": "Jai Jagannath (Victory to Lord Jagannath — universal Odisha greeting)",
+            "ଧନ୍ୟବାଦ": "Dhanyabad (Thank you)",
+            "ଆପଣ କେମିତି ଅଛନ୍ତି": "How are you?",
+            "ମୁଁ ଭଲ ଅଛି": "I am fine.",
+            "ମନ୍ଦିର": "Temple (Mandira)",
+            "ପ୍ରସାଦ": "Sacred offering / Mahaprasad",
+            "ଖାଦ୍ୟ": "Food (Khadya)",
+            "ପାଣି": "Water (Pani)",
+            "ରାସ୍ତା": "Road / Way (Rasta)",
+            "କେତେ ଟଙ୍କା": "How much does this cost?",
+            "ସ୍ୱାଗତ": "Welcome (Swagata)",
+            "hello": "ନମସ୍କାର (Namaskar)",
+            "thank you": "ଧନ୍ୟବାଦ (Dhanyabad)",
+            "how are you": "ଆପଣ କେମିତି ଅଛନ୍ତି? (Apana kemiti achhanti?)",
+            "welcome": "ସ୍ୱାଗତ (Swagata)",
+            "water": "ପାଣି (Pani)",
+            "food": "ଖାଦ୍ୟ (Khadya)",
+            "temple": "ମନ୍ଦିର (Mandira)",
+            "where is": "କେଉଁଠି ଅଛି? (Keunthi achhi?)",
+            "how much": "କେତେ ଟଙ୍କା? (Kete tanka?)",
+        }
+        matched = None
+        for src_p, dst_p in phrase_map.items():
+            if src_p in lq or src_p in query:
+                matched = dst_p
+                break
+        if matched:
+            result = f'Translation of "{query}": {matched}'
+        elif image_part:
+            result = "Image received. Live OCR translation requires a configured GEMINI_API_KEY on the server. Tip: Type any Odia or English phrase below (e.g., ନମସ୍କାର, ଧନ୍ୟବାଦ, how much, temple) for instant offline phrase translation."
+        else:
+            result = f'Offline Phrasebook note for "{query}": Live free-form translation activates automatically when GEMINI_API_KEY is configured. Common phrases: ନମସ୍କାର (Hello), ଧନ୍ୟବାଦ (Thank you), କେତେ ଟଙ୍କା? (How much?), ମନ୍ଦିର (Temple), ପାଣି (Water).'
     elif mode == "recognize":
-        lq = query.lower()
         if "konark" in lq:
             result = "Identified: Konark Sun Temple (Puri district). A 13th-century UNESCO World Heritage monument shaped like a colossal 24-wheeled chariot of Surya, representing the pinnacle of ancient Kalinga stonecraft."
         elif "jagannath" in lq:
@@ -1351,7 +1464,16 @@ def rag_guide():
         else:
             result = "This structure exhibits classic Kalinga Temple Architecture, characterized by the curvilinear spire (Rekha Deula) and assembly hall (Jagamohana). The stone carvings represent mythological motifs typical of 11th–13th century temples in Odisha, such as Konark, Lingaraj, or Mukteswar."
     else:
-        result = f"Heritage Knowledge Base: {query}\nOdisha's monuments represent the pinnacle of ancient architectural engineering, with dry-stone masonry, iron beam reinforcements, and astronomical alignments."
+        if any(k in lq for k in ["jagannath", "puri"]) and any(k in lq for k in ["time", "timing", "open", "close", "hour"]):
+            result = "Shree Jagannath Temple, Puri — Timings:\n• Opens around 5:00 AM daily with Mangala Alati rituals.\n• General darshan runs through the day with brief pauses during major bhog offerings (especially midday Sakala/Madhyahna Dhupa).\n• Closes around 11:00 PM after Badasinghara Dhupa & Pahuda.\n• Tip: Early mornings (5:30–8:00 AM) and weekdays are least crowded. Electronic gadgets and leather items are not allowed inside."
+        elif any(k in lq for k in ["lingaraj"]) and any(k in lq for k in ["etiquette", "rule", "dress", "entry", "open", "time"]):
+            result = "Lingaraj Temple, Bhubaneswar — Etiquette & Entry:\n• Timings: 5:00 AM – 9:00 PM daily (quietest before 7:30 AM).\n• Dress modestly (shoulders & knees covered); remove footwear at the dedicated stand outside.\n• Photography and phones are prohibited inside the sanctum.\n• Non-Hindu visitors may enjoy a panoramic view of the entire temple complex from the elevated viewing platform along the northern wall."
+        elif any(k in lq for k in ["konark"]) and any(k in lq for k in ["month", "best time", "season", "when", "visit"]):
+            result = "Best Time to Visit Konark Sun Temple:\n• Ideal months: October to February (pleasant 18°C–28°C breezes, clear skies for photography).\n• Highlights: Konark Dance & International Sand Art Festival (early December).\n• Daily timing: 6:00 AM – 8:00 PM. Arrive at sunrise for golden light on the chariot wheels, or catch the evening Light & Sound Show."
+        elif any(k in lq for k in ["festival", "ratha", "raja", "bali yatra", "month"]):
+            result = "Major Festivals of Odisha:\n• Ratha Yatra (Puri) — June/July: World-famous chariot festival of Lord Jagannath, Balabhadra & Subhadra.\n• Raja Parba — Mid-June: 3-day celebration of womanhood & monsoon with swings and traditional pithas.\n• Durga Puja & Bali Yatra (Cuttack) — October/November: Silver filigree tableaux & Asia's largest open-air trade fair.\n• Konark Dance Festival — December: Classical Odissi & Indian dance at the Sun Temple backdrop."
+        else:
+            result = get_offline_travel_reply(query, language="en")
 
     return jsonify({"result": result}), 200
 

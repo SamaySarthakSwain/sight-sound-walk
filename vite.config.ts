@@ -66,7 +66,7 @@ export default defineConfig(({ mode }) => ({
             },
           },
           {
-            urlPattern: /^https:\/\/fsptuiiymuxtwepbumda\.supabase\.co\/rest\/v1\/.*/i,
+            urlPattern: /^https:\/\/eydofmtdkcshvgehdbyl\.supabase\.co\/rest\/v1\/.*/i,
             handler: "StaleWhileRevalidate",
             options: {
               cacheName: "supabase-api-cache",

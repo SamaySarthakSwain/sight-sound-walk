@@ -1,17 +1,26 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { useJsApiLoader } from "@react-google-maps/api";
 
-// A project-specific key (VITE_GOOGLE_MAPS_API_KEY) wins so local dev / self-hosted
-// deployments can use a key allowed for their own domain. Falls back to the Lovable
-// connector browser key (referrer-restricted to *.lovable.app).
-const GOOGLE_MAPS_API_KEY =
+// Determine whether a usable Google Maps key is available for the current host.
+// The Lovable connector key is referrer-restricted to *.lovable.app, so loading it
+// on localhost or custom/Vercel domains only causes RefererNotAllowedMapError and
+// stalls map/directions calls. On those domains, use the keyless OpenStreetMap map directly.
+const CUSTOM_GOOGLE_MAPS_KEY =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_GOOGLE_MAPS_API_KEY) || "";
+const LOVABLE_CONNECTOR_KEY =
   (typeof import.meta !== "undefined" &&
-    (import.meta.env?.VITE_GOOGLE_MAPS_API_KEY ||
-      import.meta.env?.VITE_LOVABLE_CONNECTOR_GOOGLE_MAPS_BROWSER_KEY)) ||
+    import.meta.env?.VITE_LOVABLE_CONNECTOR_GOOGLE_MAPS_BROWSER_KEY) ||
   "";
+const IS_LOVABLE_HOST =
+  typeof window !== "undefined" &&
+  /(^|\.)lovable\.(app|dev)$/.test(window.location.hostname);
+
+const GOOGLE_MAPS_API_KEY =
+  CUSTOM_GOOGLE_MAPS_KEY || (IS_LOVABLE_HOST ? LOVABLE_CONNECTOR_KEY : "");
 
 const GOOGLE_MAPS_CHANNEL =
   (typeof import.meta !== "undefined" &&
+    IS_LOVABLE_HOST &&
     import.meta.env?.VITE_LOVABLE_CONNECTOR_GOOGLE_MAPS_TRACKING_ID) ||
   undefined;
 
@@ -44,16 +53,14 @@ if (typeof window !== "undefined") {
   };
 }
 
-export function GoogleMapsProvider({ children }: { children: ReactNode }) {
-  const hasKey = Boolean(GOOGLE_MAPS_API_KEY);
-  const [authFailed, setAuthFailed] = useState(!hasKey);
+function ActiveGoogleMapsProvider({ children }: { children: ReactNode }) {
+  const [authFailed, setAuthFailed] = useState(false);
 
   const { isLoaded, loadError } = useJsApiLoader({
     id: "google-map-script",
     googleMapsApiKey: GOOGLE_MAPS_API_KEY,
     libraries: LIBRARIES,
     channel: GOOGLE_MAPS_CHANNEL,
-    // Avoid firing a request with an empty key (throws a hard script error).
     preventGoogleFontsLoading: true,
   });
 
@@ -69,13 +76,27 @@ export function GoogleMapsProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const useFallback = !hasKey || authFailed || Boolean(loadError);
+  const useFallback = authFailed || Boolean(loadError);
 
   return (
     <GoogleMapsContext.Provider value={{ isLoaded, loadError, authFailed, useFallback }}>
       {children}
     </GoogleMapsContext.Provider>
   );
+}
+
+export function GoogleMapsProvider({ children }: { children: ReactNode }) {
+  // Don't even inject the Google Maps script tag when no valid key applies to this host
+  if (!GOOGLE_MAPS_API_KEY) {
+    return (
+      <GoogleMapsContext.Provider
+        value={{ isLoaded: false, loadError: undefined, authFailed: true, useFallback: true }}
+      >
+        {children}
+      </GoogleMapsContext.Provider>
+    );
+  }
+  return <ActiveGoogleMapsProvider>{children}</ActiveGoogleMapsProvider>;
 }
 
 export function useGoogleMaps() {

@@ -10,13 +10,17 @@ const ARTranslate = () => {
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const translateText = async (input: string) => {
+  const translateText = async (input: string, imageDataUrl?: string | null) => {
     setLoading(true);
     try {
       const response = await fetch(getApiUrl("/api/ai/rag-guide"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: input, mode: "translate" }),
+        body: JSON.stringify({
+          query: input || "Read and translate any visible Odia/Hindi/English text in this image into English.",
+          mode: "translate",
+          image: imageDataUrl ?? preview ?? undefined,
+        }),
       });
       if (!response.ok) throw new Error("Failed to translate");
       const data = await response.json();
@@ -30,7 +34,11 @@ const ARTranslate = () => {
 
   const onFile = (file: File) => {
     const reader = new FileReader();
-    reader.onload = () => setPreview(reader.result as string);
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      setPreview(dataUrl);
+      translateText(text, dataUrl);
+    };
     reader.readAsDataURL(file);
   };
 

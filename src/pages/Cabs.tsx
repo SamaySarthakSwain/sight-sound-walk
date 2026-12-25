@@ -75,7 +75,7 @@ const Cabs = () => {
   const [openEndPoint, setOpenEndPoint] = useState(false);
   const [endPointDisplay, setEndPointDisplay] = useState("");
 
-  const { isLoaded } = useGoogleMaps();
+  const { isLoaded, useFallback } = useGoogleMaps();
 
   const [autocompleteEnd, setAutocompleteEnd] = useState<google.maps.places.Autocomplete | null>(null);
   const [autocompleteStops, setAutocompleteStops] = useState<Record<number, google.maps.places.Autocomplete>>({});
@@ -106,12 +106,40 @@ const Cabs = () => {
     return undefined;
   };
 
-  // Mock distance calculation based on locations (in real app, use Google Maps API)
-  const calculateMockDistance = () => {
-    // Simulated distance based on start/end for demo
-    const baseDistance = 5 + Math.random() * 15; // 5-20 km
-    const stopsExtra = stops.filter(s => s.trim()).length * 2; // 2km per stop
-    return baseDistance + stopsExtra;
+  // Real Haversine road-distance calculation between monuments when coordinates are available
+  const calculateEstimatedDistance = () => {
+    const startMon = monuments.find(
+      (m) => m.title.toLowerCase() === startLocation.trim().toLowerCase()
+    );
+    const endMon = monuments.find(
+      (m) => m.title.toLowerCase() === endLocation.trim().toLowerCase()
+    );
+    const stopsExtra = stops.filter((s) => s.trim()).length * 2.5;
+
+    if (
+      startMon?.latitude != null &&
+      startMon?.longitude != null &&
+      endMon?.latitude != null &&
+      endMon?.longitude != null
+    ) {
+      if (startMon.id === endMon.id) return 1.5;
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const R = 6371; // km
+      const dLat = toRad(endMon.latitude - startMon.latitude);
+      const dLon = toRad(endMon.longitude - startMon.longitude);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(startMon.latitude)) *
+          Math.cos(toRad(endMon.latitude)) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      const straightKm = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      // Apply typical road-network factor (~1.3x) for realistic Odisha driving distance
+      return Math.max(1.5, +(straightKm * 1.3 + stopsExtra).toFixed(1));
+    }
+
+    // Fallback estimate if custom text location has no coordinates
+    return +(8 + stopsExtra).toFixed(1);
   };
 
   const handleAddStop = () => {
@@ -131,8 +159,8 @@ const Cabs = () => {
   };
 
   const fallbackGo = async () => {
-    const distanceKm = calculateMockDistance();
-    const durationMins = Math.round(distanceKm * 3); // ~3 min per km
+    const distanceKm = calculateEstimatedDistance();
+    const durationMins = Math.max(6, Math.round(distanceKm * (distanceKm > 25 ? 1.8 : 2.8)));
 
     if (cabServices && vehicleTypes) {
       setIsAiLoading(true);
@@ -157,57 +185,79 @@ const Cabs = () => {
       return;
     }
 
-    if (isLoaded && window.google && window.google.maps) {
-      const directionsService = new window.google.maps.DirectionsService();
-
-      const waypoints = stops.filter(s => s.trim()).map(stop => ({
-        location: stop,
-        stopover: true
-      }));
-
-      directionsService.route(
-        {
-          origin: startLocation + ", " + selectedCity,
-          destination: endLocation + ", " + selectedCity,
-          waypoints,
-          travelMode: window.google.maps.TravelMode.DRIVING,
-        },
-        async (result, status) => {
-          if (status === window.google.maps.DirectionsStatus.OK && result) {
-            let totalDistanceMeters = 0;
-            let totalDurationSeconds = 0;
-
-            const route = result.routes[0];
-            route.legs.forEach(leg => {
-              totalDistanceMeters += leg?.distance?.value || 0;
-              totalDurationSeconds += leg?.duration?.value || 0;
-            });
-
-            const distanceKm = +(totalDistanceMeters / 1000).toFixed(1);
-            const durationMins = Math.round(totalDurationSeconds / 60);
-
-            if (cabServices && vehicleTypes) {
-              setIsAiLoading(true);
-              const aiBaseFare = await fetchAiFare(distanceKm, durationMins);
-              setIsAiLoading(false);
-
-              const newEstimates = calculateFareEstimates(
-                cabServices,
-                vehicleTypes,
-                distanceKm,
-                durationMins,
-                passengers,
-                aiBaseFare
-              );
-              setEstimates(newEstimates);
-              setShowResults(true);
-            }
-          } else {
-            console.error('Directions request failed:', status);
-            fallbackGo();
-          }
+    // Only call Google Directions when Google Maps is actually authorized (not in OSM fallback mode)
+    if (isLoaded && !useFallback && window.google && window.google.maps) {
+      let settled = false;
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          console.warn("DirectionsService timed out; using Haversine + AI fare estimate.");
+          fallbackGo();
         }
-      );
+      }, 3500);
+
+      try {
+        const directionsService = new window.google.maps.DirectionsService();
+        const waypoints = stops.filter(s => s.trim()).map(stop => ({
+          location: stop,
+          stopover: true
+        }));
+
+        directionsService.route(
+          {
+            origin: startLocation + ", " + selectedCity,
+            destination: endLocation + ", " + selectedCity,
+            waypoints,
+            travelMode: window.google.maps.TravelMode.DRIVING,
+          },
+          async (result, status) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeoutId);
+
+            if (status === window.google.maps.DirectionsStatus.OK && result) {
+              let totalDistanceMeters = 0;
+              let totalDurationSeconds = 0;
+
+              const route = result.routes[0];
+              route.legs.forEach(leg => {
+                totalDistanceMeters += leg?.distance?.value || 0;
+                totalDurationSeconds += leg?.duration?.value || 0;
+              });
+
+              const distanceKm = +(totalDistanceMeters / 1000).toFixed(1);
+              const durationMins = Math.round(totalDurationSeconds / 60);
+
+              if (cabServices && vehicleTypes) {
+                setIsAiLoading(true);
+                const aiBaseFare = await fetchAiFare(distanceKm, durationMins);
+                setIsAiLoading(false);
+
+                const newEstimates = calculateFareEstimates(
+                  cabServices,
+                  vehicleTypes,
+                  distanceKm,
+                  durationMins,
+                  passengers,
+                  aiBaseFare
+                );
+                setEstimates(newEstimates);
+                setShowResults(true);
+              }
+            } else {
+              console.error('Directions request failed:', status);
+              fallbackGo();
+            }
+          }
+        );
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeoutId);
+          console.warn("DirectionsService error:", err);
+          fallbackGo();
+        }
+      }
     } else {
       fallbackGo();
     }

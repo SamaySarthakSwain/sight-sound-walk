@@ -67,35 +67,41 @@ const Navigation = () => {
     return "U";
   };
 
-  const NavLink = ({ item, onClick }: { item: typeof navItems[0]; onClick?: () => void }) => {
+  const NavLink = ({ item, onClick, compact = false }: { item: typeof navItems[0]; onClick?: () => void; compact?: boolean }) => {
     const Icon = item.icon;
     const isActive = item.path === "/"
       ? location.pathname === "/"
       : location.pathname.startsWith(item.path);
     return (
-      <Link to={item.path} onClick={onClick}>
-        <Button
-          variant={isActive ? "default" : "ghost"}
-          className="gap-2 w-full justify-start md:w-auto md:justify-center"
-        >
-          <Icon className="w-4 h-4" />
-          {item.label}
-        </Button>
-      </Link>
+      <Button
+        asChild
+        variant={isActive ? "default" : "ghost"}
+        size={compact ? "sm" : "default"}
+        className={
+          compact
+            ? "gap-1.5 px-2.5 h-8 text-xs whitespace-nowrap shrink-0"
+            : "gap-2 w-full justify-start"
+        }
+      >
+        <Link to={item.path} onClick={onClick}>
+          <Icon className="w-3.5 h-3.5 shrink-0" />
+          <span>{item.label}</span>
+        </Link>
+      </Button>
     );
   };
 
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 glass-navbar">
-      <div className="container mx-auto px-4">
-        <div className="flex items-center justify-between h-14 md:h-16">
+      <div className="container mx-auto px-3 xl:px-4">
+        <div className="flex items-center justify-between gap-2 h-14 md:h-16">
           {/* Logo */}
-          <Link to="/" className="flex items-center gap-2.5 group">
-            <div className="w-9 h-9 md:w-10 md:h-10 rounded-2xl bg-gradient-hero flex items-center justify-center shadow-lg shadow-primary/25 group-hover:scale-105 transition-transform duration-300">
+          <Link to="/" className="flex items-center gap-2 group shrink-0 whitespace-nowrap">
+            <div className="w-9 h-9 md:w-10 md:h-10 rounded-2xl bg-gradient-hero flex items-center justify-center shadow-lg shadow-primary/25 group-hover:scale-105 transition-transform duration-300 shrink-0">
               <Map className="w-5 h-5 text-white" />
             </div>
-            <div>
-              <span className="text-lg md:text-xl font-black text-foreground tracking-tight group-hover:text-primary transition-colors">
+            <div className="whitespace-nowrap">
+              <span className="text-base md:text-lg font-black text-foreground tracking-tight group-hover:text-primary transition-colors">
                 Let&apos;s<span className="text-primary font-black"> Explore</span>
               </span>
               <span className="hidden sm:block text-[9px] font-mono tracking-widest uppercase text-muted-foreground -mt-1">
@@ -105,11 +111,13 @@ const Navigation = () => {
           </Link>
 
           {/* Desktop Navigation */}
-          <div className="hidden lg:flex items-center gap-1">
+          <div className="hidden lg:flex items-center gap-0.5 xl:gap-1 min-w-0">
             {visibleNavItems.map((item) => (
-              <NavLink key={item.path} item={item} />
+              <NavLink key={item.path} item={item} compact />
             ))}
-            <ThemeToggle />
+            <div className="shrink-0 ml-1">
+              <ThemeToggle />
+            </div>
             {user ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -152,12 +160,12 @@ const Navigation = () => {
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Link to="/auth">
-                <Button variant="default" className="gap-2 ml-2">
-                  <LogIn className="w-4 h-4" />
+              <Button asChild variant="default" size="sm" className="gap-1.5 ml-1.5 shrink-0 whitespace-nowrap">
+                <Link to="/auth">
+                  <LogIn className="w-3.5 h-3.5" />
                   Login
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
           </div>
 
@@ -206,12 +214,12 @@ const Navigation = () => {
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
-              <Link to="/auth">
-                <Button variant="default" size="sm" className="gap-1.5">
+              <Button asChild variant="default" size="sm" className="gap-1.5">
+                <Link to="/auth">
                   <LogIn className="w-4 h-4" />
                   <span className="hidden xs:inline">Login</span>
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             )}
 
             <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>

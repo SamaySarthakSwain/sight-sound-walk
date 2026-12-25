@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Palette, X, Sparkles, Layers, Sliders, Check, Copy, ShieldCheck, Sun, Moon } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -148,6 +149,8 @@ const TactileTextureShowcase = () => {
   const [activeTab, setActiveTab] = useState<"archetypes" | "vault">("archetypes");
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
   const { theme, setTheme } = useTheme();
+  const location = useLocation();
+  const isAssistantPage = location.pathname.startsWith("/assistant");
 
   const handleCopy = (hex: string, name: string) => {
     navigator.clipboard.writeText(hex);
@@ -158,20 +161,19 @@ const TactileTextureShowcase = () => {
 
   return (
     <>
-      {/* Floating Launcher Trigger */}
-      <motion.button
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
-        onClick={() => setOpen(true)}
-        className="fixed bottom-6 right-20 z-40 flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-card/90 border border-primary/40 text-foreground shadow-xl backdrop-blur-xl hover:border-primary transition-all group"
-        title="REC NIST Clean-Tech Design System & Texture Engine"
-      >
-        <span className="w-2.5 h-2.5 rounded-full bg-primary animate-ping" />
-        <Palette className="w-4 h-4 text-primary" />
-        <span className="text-xs font-mono font-bold tracking-wider hidden sm:inline">
-          CLEAN-TECH PALETTE & NOISE
-        </span>
-      </motion.button>
+      {/* Floating Launcher Trigger — compact & hidden on /assistant so it never blocks Chat Send */}
+      {!isAssistantPage && (
+        <motion.button
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.95 }}
+          onClick={() => setOpen(true)}
+          className="fixed bottom-5 right-4 z-40 flex items-center justify-center w-10 h-10 rounded-full bg-card/90 border border-primary/40 text-foreground shadow-xl backdrop-blur-xl hover:border-primary transition-all group"
+          title="Design System & Theme Palette"
+          aria-label="Open Design System & Theme Palette"
+        >
+          <Palette className="w-4 h-4 text-primary" />
+        </motion.button>
+      )}
 
       {/* Floating Inspector Modal / Panel */}
       <AnimatePresence>

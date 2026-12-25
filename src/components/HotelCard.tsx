@@ -43,8 +43,16 @@ export const HotelCard = ({ hotel }: HotelCardProps) => {
     <Card className="overflow-hidden glass-card glass-card-hover group border-transparent">
       <div className="relative h-48 overflow-hidden">
         <img
-          src={hotel.image_url || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800'}
+          src={hotel.image_url || '/images/monuments/destination-featured-1.jpg'}
           alt={hotel.name}
+          loading="lazy"
+          onError={(e) => {
+            const target = e.currentTarget;
+            if (!target.dataset.fallbackApplied) {
+              target.dataset.fallbackApplied = '1';
+              target.src = '/images/monuments/destination-featured-1.jpg';
+            }
+          }}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
         />
         <div className="absolute top-3 left-3 flex gap-2">

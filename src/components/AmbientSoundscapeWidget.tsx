@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { Volume2, VolumeX, Music, Sparkles, ChevronDown, ChevronUp, Sliders, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,7 @@ export const AmbientSoundscapeWidget = () => {
   const [expanded, setExpanded] = useState(false);
   const [volume, setVolume] = useState(0.4);
   const [dismissed, setDismissed] = useState(false);
+  const location = useLocation();
 
   // Web Audio Context refs
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -162,6 +164,11 @@ export const AmbientSoundscapeWidget = () => {
       }
     };
   }, []);
+
+  // Hide floating ambient audio widget on /assistant so it doesn't clutter chat or interfere with Voice Guide
+  if (location.pathname.startsWith("/assistant")) {
+    return null;
+  }
 
   if (dismissed) {
     return (

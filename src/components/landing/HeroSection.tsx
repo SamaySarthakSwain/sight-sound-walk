@@ -64,7 +64,6 @@ const HeroSection = () => {
           alt="Himalayas Hero Background"
           loading="eager"
           decoding="async"
-          fetchPriority="high"
           className="w-full h-[120%] object-cover will-change-transform"
         />
         {/* Light/Dark mode overlay */}

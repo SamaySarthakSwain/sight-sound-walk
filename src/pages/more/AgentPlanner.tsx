@@ -86,8 +86,29 @@ const AgentPlanner = () => {
         </div>
 
         {itinerary && (
-          <div className="rounded-3xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-white/[0.02] p-5 backdrop-blur-xl">
-            <div className="whitespace-pre-wrap text-sm leading-relaxed">{itinerary}</div>
+          <div className="rounded-3xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-white/[0.02] p-6 backdrop-blur-xl space-y-3">
+            {itinerary.split("\n").map((line, i) => {
+              const trimmed = line.trim();
+              if (!trimmed) return <div key={i} className="h-1" />;
+              if (trimmed.startsWith("### ")) {
+                return <h3 key={i} className="text-lg font-bold text-foreground">{trimmed.slice(4)}</h3>;
+              }
+              if (trimmed.startsWith("#### ")) {
+                return <h4 key={i} className="text-sm font-semibold text-primary pt-2">{trimmed.slice(5)}</h4>;
+              }
+              if (trimmed.startsWith("**Budget:**")) {
+                return (
+                  <p key={i} className="inline-block text-xs font-medium bg-primary/15 text-primary border border-primary/25 px-3 py-1 rounded-full">
+                    Budget: {trimmed.replace("**Budget:**", "").trim()}
+                  </p>
+                );
+              }
+              return (
+                <p key={i} className="text-sm text-muted-foreground leading-relaxed pl-3 border-l-2 border-primary/20">
+                  {trimmed}
+                </p>
+              );
+            })}
           </div>
         )}
       </div>
