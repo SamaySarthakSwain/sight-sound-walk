@@ -1,0 +1,29 @@
+# Non-web directories (keeps Vercel upload & serverless builds ultra-fast and small)
+android/
+Research Paper/
+scratch/
+sight_sound_walk_app/
+ml_training/
+backend/
+backend-services/
+location-service/
+narration-service/
+stats-stream/
+supabase/
+docs/
+tmp/
+.agent/
+.agents/
+.claude/
+.github/
+.kilo/
+.lovable/
+
+# Local docs / binaries / backups
+*.docx
+*.pdf
+*.apk
+*.log
+SAVEPOINT_INFO.txt
+api/train_real_models.py
+api/__pycache__/

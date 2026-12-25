@@ -154,7 +154,7 @@ def get_database_status():
         return jsonify({"error": "Database archive not found"}), 404
 
     try:
-        conn = sqlite3.connect(db_archive_path)
+        conn = sqlite3.connect(f"file:{db_archive_path}?mode=ro", uri=True)
         cursor = conn.cursor()
 
         cursor.execute("SELECT COUNT(*) FROM monuments")
@@ -196,7 +196,7 @@ def get_database_ar_models():
         return jsonify({"error": "Database archive not found"}), 404
 
     try:
-        conn = sqlite3.connect(db_archive_path)
+        conn = sqlite3.connect(f"file:{db_archive_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM ar_vr_models")
@@ -367,9 +367,10 @@ def save_visit():
             data['visited_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
         visits_cache.append(data)
 
-        # Persist to disk
+        # Persist to disk (use /tmp fallback on read-only serverless filesystems like Vercel)
+        target_visits_file = os.path.join('/tmp', 'visits.json') if os.environ.get('VERCEL') else os.path.join(models_dir, 'visits.json')
         try:
-            with open(os.path.join(models_dir, 'visits.json'), 'w', encoding='utf-8') as f:
+            with open(target_visits_file, 'w', encoding='utf-8') as f:
                 json.dump(visits_cache[-500:], f, indent=2)
         except Exception:
             pass

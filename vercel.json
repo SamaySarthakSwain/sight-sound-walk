@@ -2,6 +2,12 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{android,Research Paper,scratch,sight_sound_walk_app,ml_training,backend,backend-services,location-service,narration-service,stats-stream,supabase,docs,tmp,public/models,public/images}/**"
+    }
+  },
   "headers": [
     {
       "source": "/assets/(.*)",

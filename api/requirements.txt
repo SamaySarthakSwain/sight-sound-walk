@@ -1,7 +1,8 @@
+flask
+flask-cors
+gunicorn
+google-genai
 pandas
 numpy
 scikit-learn
 joblib
-flask
-flask-cors
-gunicorn
