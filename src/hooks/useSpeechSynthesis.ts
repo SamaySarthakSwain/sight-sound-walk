@@ -1,24 +1,20 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import type { SupportedLanguage } from "./useTravelChat";
+import type { SupportedLanguage } from "@/lib/assistant/languages";
+import { speechLangCodes, LANGUAGE_MAP, selectBestVoice } from "@/lib/assistant/languages";
 import { getPreferredVoice } from "@/lib/tts";
 
-// Language codes for Web Speech API
-const speechLanguageCodes: Record<SupportedLanguage, string> = {
-  en: "en-IN",
-  hi: "hi-IN",
-  or: "or-IN", // Odia
-  te: "te-IN", // Telugu
-  bn: "bn-IN", // Bengali
-};
+// Language codes for Web Speech API (all 15 priority languages)
+const speechLanguageCodes: Record<SupportedLanguage, string> = speechLangCodes;
 
 // Fallback language codes if primary is not available
-const fallbackCodes: Record<SupportedLanguage, string[]> = {
-  en: ["en-US", "en-GB", "en"],
-  hi: ["hi", "hi-IN"],
-  or: ["or", "hi-IN"], // Fallback to Hindi if Odia not available
-  te: ["te", "te-IN"],
-  bn: ["bn", "bn-IN"],
-};
+const fallbackCodes: Record<SupportedLanguage, string[]> = Object.keys(LANGUAGE_MAP).reduce(
+  (acc, code) => {
+    const k = code as SupportedLanguage;
+    acc[k] = LANGUAGE_MAP[k].fallbacks;
+    return acc;
+  },
+  {} as Record<SupportedLanguage, string[]>
+);
 
 export const useSpeechSynthesis = () => {
   const [isSpeaking, setIsSpeaking] = useState(false);

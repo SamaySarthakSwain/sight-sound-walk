@@ -42,6 +42,16 @@ export function useAppTTS() {
     or: "or-IN",
     te: "te-IN",
     bn: "bn-IN",
+    ta: "ta-IN",
+    mr: "mr-IN",
+    ml: "ml-IN",
+    kn: "kn-IN",
+    pa: "pa-IN",
+    fr: "fr-FR",
+    de: "de-DE",
+    es: "es-ES",
+    ja: "ja-JP",
+    zh: "zh-CN",
   };
 
   const speakWithWebSpeech = useCallback(

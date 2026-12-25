@@ -1479,6 +1479,492 @@ def rag_guide():
     return jsonify({"result": result}), 200
 
 
+# ==============================================================================
+# JARVIS Multi-Agent Tourism Orchestrator (/api/ai/jarvis-agent)
+# Inspired by openclaw gateway tool-calling & sonia-assistant voice-first harness
+# ==============================================================================
+import math
+import time as _time
+from collections import defaultdict
+
+_JARVIS_RATE_BUCKETS = defaultdict(list)
+_JARVIS_RATE_LIMIT = 40  # requests per minute per IP
+_JARVIS_RATE_WINDOW = 60
+
+LANG_FULL_NAMES = {
+    "en": "English",
+    "hi": "Hindi (हिंदी)",
+    "or": "Odia (ଓଡ଼ିଆ)",
+    "bn": "Bengali (বাংলা)",
+    "te": "Telugu (తెలుగు)",
+    "ta": "Tamil (தமிழ்)",
+    "mr": "Marathi (मराठी)",
+    "ml": "Malayalam (മലയാളം)",
+    "kn": "Kannada (ಕನ್ನಡ)",
+    "pa": "Punjabi (ਪੰਜਾਬੀ)",
+    "fr": "French (Français)",
+    "de": "German (Deutsch)",
+    "es": "Spanish (Español)",
+    "ja": "Japanese (日本語)",
+    "zh": "Chinese (中文)",
+}
+
+
+def _check_jarvis_rate_limit(client_ip: str) -> bool:
+    now = _time.time()
+    bucket = [t for t in _JARVIS_RATE_BUCKETS[client_ip] if now - t < _JARVIS_RATE_WINDOW]
+    _JARVIS_RATE_BUCKETS[client_ip] = bucket
+    if len(bucket) >= _JARVIS_RATE_LIMIT:
+        return False
+    bucket.append(now)
+    return True
+
+
+def _detect_lang_server(text: str, fallback: str = "en") -> str:
+    if not text:
+        return fallback if fallback in LANG_FULL_NAMES else "en"
+    if re.search(r'[\u0B00-\u0B7F]', text): return "or"
+    if re.search(r'[\u0980-\u09FF]', text): return "bn"
+    if re.search(r'[\u0C00-\u0C7F]', text): return "te"
+    if re.search(r'[\u0B80-\u0BFF]', text): return "ta"
+    if re.search(r'[\u0D00-\u0D7F]', text): return "ml"
+    if re.search(r'[\u0C80-\u0CFF]', text): return "kn"
+    if re.search(r'[\u0A00-\u0A7F]', text): return "pa"
+    if re.search(r'[\u3040-\u30FF]', text): return "ja"
+    if re.search(r'[\u4E00-\u9FFF]', text): return "zh"
+    if re.search(r'[\u0900-\u097F]', text):
+        if re.search(r'(आहे|माझ्या|मला|तुम्ही|कसे|येथे|नाही|आणि)', text):
+            return "mr"
+        return "hi"
+    low = text.lower()
+    if re.search(r'[àâçéèêëîïôùûüÿœ]', low) or any(w in low.split() for w in ["bonjour", "merci", "voyage", "hôtel", "plage", "itinéraire"]):
+        return "fr"
+    if re.search(r'[äöüß]', low) or any(w in low.split() for w in ["hallo", "danke", "reise", "tempel", "strand"]):
+        return "de"
+    if re.search(r'[ñáéíóúü¿¡]', low) or any(w in low.split() for w in ["hola", "gracias", "viaje", "playa", "presupuesto"]):
+        return "es"
+    return fallback if fallback in LANG_FULL_NAMES else "en"
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def _extract_city(text: str, default_city: str = "Bhubaneswar") -> str:
+    low = text.lower()
+    city_aliases = {
+        "Puri": ["puri", "पुरी", "ପୁରୀ", "পুরী", "పూరీ", "பூரி", "プリ", "普里"],
+        "Konark": ["konark", "कोणार्क", "କୋଣାର୍କ", "কোণার্ক", "কোনার্ক", "కోణార్క్", "கோனார்க்", "コナーラク", "科纳克"],
+        "Bhubaneswar": ["bhubaneswar", "bbsr", "भुवनेश्वर", "ଭୁବନେଶ୍ୱର", "ভুবনেশ্বর", "భువనేశ్వర్", "புவனேஸ்வர்", "ブバネシュワル", "布巴内斯瓦尔"],
+        "Cuttack": ["cuttack", "कटक", "କଟକ", "কটক", "కటక్"],
+        "Berhampur": ["berhampur", "brahmapur", "बरहमपुर", "ବ୍ରହ୍ମପୁର"],
+        "Gopalpur": ["gopalpur", "गोपालपुर", "ଗୋପାଳପୁର"],
+        "Chilika": ["chilika", "चिल्का", "ଚିଲିକା", "চিল্কা", "చిల్కా"],
+        "Sambalpur": ["sambalpur", "संबलपुर", "ସମ୍ବଲପୁର"],
+        "Rourkela": ["rourkela", "राउरकेला", "ରାଉରକେଲା"],
+        "Daringbadi": ["daringbadi", "दारिंगबाड़ी", "ଦାରିଙ୍ଗବାଡ଼ି"],
+    }
+    for city, aliases in city_aliases.items():
+        if any(a in low or a in text for a in aliases):
+            return city
+    return default_city
+
+
+def _extract_days(text: str) -> int:
+    m = re.search(r'(\d+)\s*(?:-\s*)?(?:day|days|din|dina|ଦିନ|দিন|दिन|రోజులు|நாள்|jour|tag|día|日|天)', text.lower())
+    if m:
+        return max(1, min(7, int(m.group(1))))
+    word_map = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "weekend": 2, "three-day": 3, "two-day": 2}
+    for w, n in word_map.items():
+        if w in text.lower():
+            return n
+    return 3
+
+
+def _extract_budget(text: str) -> int:
+    cleaned = text.replace(",", "").replace("₹", " ").replace("rs.", " ").replace("rs ", " ").replace("inr", " ")
+    m = re.search(r'(?:under|below|within|budget|max|around|up to|లోపు|மதிப்பில்|sous|unter|menos de|以下|以内)?\s*(\d{3,6})', cleaned.lower())
+    if m:
+        val = int(m.group(1))
+        if 500 <= val <= 200000:
+            return val
+    return 5000
+
+
+def _agent_hotels(city: str, max_nightly: int = None, limit: int = 4):
+    cl = city.lower()
+    matches = [h for h in hotels_cache if cl in (h.get('location', '') + ' ' + h.get('name', '')).lower()]
+    if not matches:
+        matches = list(hotels_cache)
+    if max_nightly:
+        budget_matches = [h for h in matches if (h.get('price_per_night') or 0) <= max_nightly]
+        if budget_matches:
+            matches = budget_matches
+    matches = sorted(matches, key=lambda h: float(h.get('star_rating') or 3.5), reverse=True)[:limit]
+    return [
+        {
+            "name": h.get("name", "Hotel"),
+            "location": h.get("location", city),
+            "price_per_night": h.get("price_per_night") or h.get("price_range") or "Check availability",
+            "rating": h.get("star_rating") or h.get("rating") or 4.0,
+            "image_url": h.get("image_url", ""),
+        }
+        for h in matches
+    ]
+
+
+def _agent_restaurants(city: str, limit: int = 4):
+    cl = city.lower()
+    matches = [f for f in food_places_cache if cl in (f.get('location', '') + ' ' + f.get('name', '') + ' ' + f.get('description', '')).lower()]
+    if not matches:
+        matches = list(food_places_cache)
+    matches = sorted(matches, key=lambda f: float(f.get('google_rating') or f.get('rating') or 4.2), reverse=True)[:limit]
+    return [
+        {
+            "name": f.get("name", "Local Eatery"),
+            "location": f.get("location", city),
+            "cuisine": f.get("cuisine") or f.get("category") or "Authentic Odia",
+            "rating": f.get("google_rating") or f.get("rating") or 4.3,
+            "famous_for": (f.get("description") or "Authentic local Odia specialties")[:90],
+        }
+        for f in matches
+    ]
+
+
+def _agent_destinations(city: str, query: str, limit: int = 4):
+    cl = city.lower()
+    ql = query.lower()
+    matches = [
+        m for m in monuments_cache
+        if cl in (m.get('location', '') + ' ' + m.get('title', '') + ' ' + m.get('description', '')).lower()
+    ]
+    if not matches:
+        tokens = [t for t in re.findall(r'[a-zA-Z]{3,}', ql) if t not in {"the", "for", "and", "trip", "plan", "best", "near", "day", "days", "under", "take", "find"}]
+        scored = []
+        for m in monuments_cache:
+            blob = (m.get('title', '') + ' ' + m.get('category', '') + ' ' + m.get('description', '')).lower()
+            score = sum(1 for tok in tokens if tok in blob)
+            if score > 0:
+                scored.append((score, m))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        matches = [m for _, m in scored]
+    if not matches:
+        matches = list(monuments_cache)
+    return [
+        {
+            "id": m.get("id", ""),
+            "name": m.get("title", "Landmark"),
+            "location": m.get("location", city),
+            "category": m.get("category", "Heritage"),
+            "latitude": m.get("latitude"),
+            "longitude": m.get("longitude"),
+            "rating": m.get("rating") or 4.7,
+        }
+        for m in matches[:limit]
+    ]
+
+
+def _agent_navigation(query: str, user_lat=None, user_lng=None):
+    ql = query.lower()
+    dest = None
+    for m in monuments_cache:
+        title = (m.get('title') or '').lower()
+        if title and any(part in ql for part in [title, title.replace(" temple", ""), title.split(",")[0]] if len(part) >= 4):
+            dest = m
+            break
+    if not dest:
+        monument_aliases = {
+            "konark": ["konark", "कोणार्क", "କୋଣାର୍କ", "কোণার্ক", "কোনার্ক", "కోణార్క్", "கோனார்க்", "コナーラク", "科纳克"],
+            "jagannath": ["jagannath", "जगन्नाथ", "ଜଗନ୍ନାଥ", "জগন্নাথ", "జగన్నాథ", "ஜெகன்னாத"],
+            "lingaraj": ["lingaraj", "लिंगराज", "ଲିଙ୍ଗରାଜ", "লিঙ্গরাজ", "లింగరాజ"],
+            "dhauli": ["dhauli", "धौली", "ଧଉଳି", "ধৌলি", "ధౌళి"],
+            "chilika": ["chilika", "चिल्का", "ଚିଲିକା", "চিল্কা", "చిల్కా"],
+            "mukteswar": ["mukteswar", "मुक्तेश्वर", "ମୁକ୍ତେଶ୍ୱର"],
+            "khandagiri": ["khandagiri", "खंडगिरि", "ଖଣ୍ଡଗିରି"],
+            "barabati": ["barabati", "बाराबती", "ବାରବାଟୀ"],
+            "gopalpur": ["gopalpur", "गोपालपुर", "ଗୋପାଳପୁର"],
+        }
+        for kw, aliases in monument_aliases.items():
+            if any(a in ql or a in query for a in aliases):
+                for m in monuments_cache:
+                    if kw in (m.get('title', '') + ' ' + m.get('location', '')).lower():
+                        dest = m
+                        break
+            if dest:
+                break
+    if not dest and monuments_cache:
+        dest = monuments_cache[0]
+    if not dest:
+        return None
+
+    lat = dest.get("latitude")
+    lng = dest.get("longitude")
+    start_lat = user_lat if user_lat is not None else 20.2961  # Bhubaneswar center
+    start_lng = user_lng if user_lng is not None else 85.8245
+    distance_km = None
+    est_mins = None
+    est_fare = None
+    maps_url = ""
+    if lat is not None and lng is not None:
+        straight = _haversine_km(float(start_lat), float(start_lng), float(lat), float(lng))
+        distance_km = round(max(1.2, straight * 1.3), 1)
+        est_mins = max(5, round(distance_km * (1.8 if distance_km > 25 else 2.6)))
+        est_fare = round(60 + distance_km * 15)
+        maps_url = f"https://www.google.com/maps/dir/?api=1&destination={lat},{lng}"
+
+    return {
+        "destination": dest.get("title", "Destination"),
+        "location": dest.get("location", "Odisha"),
+        "latitude": lat,
+        "longitude": lng,
+        "distance_km": distance_km,
+        "estimated_mins": est_mins,
+        "estimated_cab_inr": est_fare,
+        "origin_label": "Your location" if user_lat is not None else "Bhubaneswar center",
+        "maps_url": maps_url,
+        "explore_path": "/explore",
+        "cabs_path": "/cabs",
+    }
+
+
+def _agent_budget(days: int, total_budget: int):
+    stay = round(total_budget * 0.42)
+    food = round(total_budget * 0.25)
+    transit = round(total_budget * 0.23)
+    entry_misc = max(0, total_budget - stay - food - transit)
+    return {
+        "days": days,
+        "total": total_budget,
+        "currency": "INR",
+        "per_day": round(total_budget / max(1, days)),
+        "breakdown": [
+            {"label": "Accommodation", "amount": stay, "pct": 42},
+            {"label": "Local Food & Mahaprasad", "amount": food, "pct": 25},
+            {"label": "Cabs / Transit", "amount": transit, "pct": 23},
+            {"label": "Entry & Misc", "amount": entry_misc, "pct": 10},
+        ],
+    }
+
+
+def _agent_emergency():
+    # ONLY verified official Government of India / Odisha emergency numbers
+    return {
+        "note": "Official Government of India & Odisha emergency numbers. Verify your exact location with the operator on call.",
+        "numbers": [
+            {"service": "All-in-One National Emergency", "number": "112", "desc": "Police, Fire & Ambulance (24×7)"},
+            {"service": "Police", "number": "100", "desc": "Immediate law enforcement assistance"},
+            {"service": "Ambulance / Medical", "number": "108", "desc": "Odisha Emergency Medical Service"},
+            {"service": "Fire Service", "number": "101", "desc": "Fire & rescue response"},
+            {"service": "Tourist Helpline (India)", "number": "1363", "desc": "Ministry of Tourism multilingual helpline"},
+            {"service": "Women Helpline", "number": "181", "desc": "24×7 women safety support"},
+        ],
+    }
+
+
+@app.route('/api/ai/jarvis-agent', methods=['POST', 'OPTIONS'])
+def jarvis_agent():
+    if request.method == 'OPTIONS':
+        return jsonify({"status": "ok"}), 200
+
+    client_ip = request.headers.get('X-Forwarded-For', request.remote_addr or 'local').split(',')[0].strip()
+    if not _check_jarvis_rate_limit(client_ip):
+        return jsonify({"error": "Rate limit exceeded. Please wait a moment and try again."}), 429
+
+    data = request.get_json(silent=True) or {}
+    messages = data.get('messages', [])
+    requested_lang = data.get('language', 'auto')
+    preferences = data.get('preferences', {}) or {}
+    user_location = data.get('userLocation') or {}
+
+    last_user_msg = ""
+    for m in reversed(messages):
+        if m.get('role') == 'user':
+            last_user_msg = (m.get('content') or '').strip()
+            break
+
+    if not last_user_msg:
+        return jsonify({"error": "Message is required."}), 400
+
+    # Detect or honor requested language across all 15 languages
+    if requested_lang == 'auto':
+        pref_lang = preferences.get('preferredLanguage', 'en')
+        lang = _detect_lang_server(last_user_msg, fallback=pref_lang)
+    else:
+        lang = requested_lang if requested_lang in LANG_FULL_NAMES else 'en'
+
+    ql = last_user_msg.lower()
+    raw_tokens = set(re.findall(r'[a-zA-Z0-9_\u0900-\u0D7F]+', ql))
+    city = _extract_city(last_user_msg, default_city=preferences.get('homeCity') or 'Bhubaneswar')
+    days = _extract_days(last_user_msg)
+    budget_total = _extract_budget(last_user_msg)
+
+    agents_used = []
+    tools_payload = []
+
+    # Intent classification for autonomous tool delegation
+    is_emergency = any(w in raw_tokens for w in ["emergency", "sos", "help", "police", "ambulance", "hospital", "helpline", "fire", "danger", "lost", "accident", "आपातकालीन", "ଜରୁରୀକାଳୀନ"])
+    is_plan = any(w in raw_tokens for w in ["plan", "itinerary", "trip", "tour", "schedule", "days", "day", "route", "प्लान", "यात्रा", "ଯୋଜନା", "পরিকল্পনা", "planifie", "plane", "planifica", "計画", "规划"]) or ("under" in ql and ("₹" in last_user_msg or "rs" in ql or "5000" in ql or "5,000" in ql))
+    is_restaurant = any(w in raw_tokens for w in ["restaurant", "restaurants", "food", "eat", "cafe", "dining", "thali", "street", "diner", "lunch", "dinner", "breakfast", "रेस्टोरेंट", "ଖାଦ୍ୟ", "ରେଷ୍ଟୁରାଣ୍ଟ", "রেস্টুরেন্ট", "రెస్టారెంట్", "உணவகம்", "manger", "essen", "comida", "レストラン", "餐厅"])
+    is_hotel = any(w in raw_tokens for w in ["hotel", "hotels", "stay", "resort", "lodge", "room", "accommodation", "होटल", "ହୋଟେଲ", "হোটেল", "హోటల్", "hôtel", "hoteles"])
+    is_nav = any(p in ql for p in ["take me to", "navigate to", "directions to", "how to reach", "route to", "distance to", "guide-moi", "llévame", "navigation zum", "ନେଇଚାଲ", "ले चलो", "নিয়ে চলুন", "తీసుకెళ్లండి", "வழி காட்டு", "ルート", "导航到"]) or ("direction" in ql)
+    is_budget = any(w in raw_tokens for w in ["budget", "cost", "expense", "expenses", "price", "estimate", "fare", "cheap", "under", "₹", "बजट", "खर्च", "presupuesto", "予算", "预算"])
+    is_culture = any(w in raw_tokens for w in ["quote", "quotes", "history", "culture", "heritage", "ritual", "rituals", "festival", "festivals", "architecture", "temple", "temples", "legend", "उक्ति", "ସଂସ୍କୃତି", "ଇତିହାସ", "सुविचार"])
+
+    # Execute relevant specialized agents
+    if is_emergency:
+        emg = _agent_emergency()
+        agents_used.append({"id": "emergency_assist", "name": "Emergency Assistance Agent", "status": "done", "summary": "Verified official India/Odisha helplines"})
+        tools_payload.append({"type": "emergency", "title": "Verified Emergency Helplines", "data": emg})
+
+    if is_plan:
+        dests = _agent_destinations(city, last_user_msg, limit=4)
+        budget = _agent_budget(days, budget_total)
+        nightly_cap = max(600, round(budget["breakdown"][0]["amount"] / max(1, days)))
+        hotels = _agent_hotels(city, max_nightly=nightly_cap, limit=3)
+        rests = _agent_restaurants(city, limit=3)
+
+        itinerary_days = []
+        for d in range(1, days + 1):
+            pick = dests[(d - 1) % len(dests)]["name"] if dests else f"{city} Heritage Core"
+            food_pick = rests[(d - 1) % len(rests)]["name"] if rests else "Local Odia Eatery"
+            itinerary_days.append({
+                "day": d,
+                "title": f"Day {d}: {pick} & Local Flavors",
+                "activities": [
+                    f"Morning: Explore {pick} (beat midday heat & crowds)",
+                    f"Lunch: Authentic meal at {food_pick}",
+                    f"Afternoon: Nearby heritage market, crafts & sunset viewpoint in {city}",
+                ],
+            })
+
+        agents_used.extend([
+            {"id": "destination_research", "name": "Destination Research Agent", "status": "done", "summary": f"Matched {len(dests)} attractions in {city}"},
+            {"id": "budget_calculator", "name": "Budget Calculation Agent", "status": "done", "summary": f"Allocated ₹{budget_total:,} across {days} day(s)"},
+            {"id": "travel_planner", "name": "Travel Planning Agent", "status": "done", "summary": f"Built {days}-day personalized itinerary"},
+        ])
+        tools_payload.append({"type": "itinerary", "title": f"{days}-Day {city} Trip Plan", "data": {"city": city, "days": itinerary_days, "budgetTotal": budget_total}})
+        tools_payload.append({"type": "budget", "title": f"Estimated Budget (₹{budget_total:,})", "data": budget})
+        if hotels:
+            agents_used.append({"id": "hotel_recommender", "name": "Hotel Recommendation Agent", "status": "done", "summary": f"Found {len(hotels)} stays near {city}"})
+            tools_payload.append({"type": "hotels", "title": f"Recommended Stays in {city}", "data": hotels})
+        if rests:
+            agents_used.append({"id": "restaurant_discovery", "name": "Restaurant Discovery Agent", "status": "done", "summary": f"Found {len(rests)} eateries in {city}"})
+            tools_payload.append({"type": "restaurants", "title": f"Top Local Dining in {city}", "data": rests})
+    else:
+        if is_restaurant:
+            rests = _agent_restaurants(city, limit=4)
+            agents_used.append({"id": "restaurant_discovery", "name": "Restaurant Discovery Agent", "status": "done", "summary": f"Discovered {len(rests)} places in {city}"})
+            tools_payload.append({"type": "restaurants", "title": f"Best Restaurants near {city}", "data": rests})
+        if is_hotel:
+            hotels = _agent_hotels(city, limit=4)
+            agents_used.append({"id": "hotel_recommender", "name": "Hotel Recommendation Agent", "status": "done", "summary": f"Compared {len(hotels)} stays in {city}"})
+            tools_payload.append({"type": "hotels", "title": f"Recommended Hotels in {city}", "data": hotels})
+        if is_nav:
+            nav = _agent_navigation(last_user_msg, user_location.get("lat"), user_location.get("lng"))
+            if nav:
+                agents_used.append({"id": "navigation_agent", "name": "Navigation Agent", "status": "done", "summary": f"Routed to {nav['destination']}"})
+                tools_payload.append({"type": "navigation", "title": f"Route to {nav['destination']}", "data": nav})
+        if is_budget:
+            budget = _agent_budget(days, budget_total)
+            agents_used.append({"id": "budget_calculator", "name": "Budget Calculation Agent", "status": "done", "summary": f"Calculated ₹{budget_total:,} breakdown"})
+            tools_payload.append({"type": "budget", "title": f"Trip Budget Breakdown ({days} days)", "data": budget})
+        if is_culture:
+            agents_used.append({"id": "cultural_info", "name": "Cultural Information Agent", "status": "done", "summary": "Retrieved heritage & cultural context"})
+
+    if not agents_used:
+        dests = _agent_destinations(city, last_user_msg, limit=3)
+        agents_used.append({"id": "destination_research", "name": "Destination Research Agent", "status": "done", "summary": f"Analyzed {city} heritage index"})
+        if dests:
+            tools_payload.append({"type": "destinations", "title": f"Explore in {city}", "data": dests})
+
+    # Compose natural conversational reply (prefer live Gemini if GEMINI_API_KEY is set)
+    target_lang_name = LANG_FULL_NAMES.get(lang, "English")
+    reply_text = ""
+    gemini_key = os.environ.get('GEMINI_API_KEY')
+    if gemini_key:
+        try:
+            from google import genai
+            from google.genai import types
+            client = genai.Client(api_key=gemini_key)
+            tool_summary = json.dumps(tools_payload, ensure_ascii=False)[:3500]
+            sys_prompt = f"""You are JARVIS — the intelligent, warm, human-like AI travel companion for "Let's Explore Odisha".
+CRITICAL LANGUAGE REQUIREMENT: You MUST reply entirely in {target_lang_name}.
+- Keep replies natural, conversational, concise (2-5 sentences or short bullets) so they sound great when spoken aloud.
+- Reference the REAL tool results below accurately. Never fabricate emergency numbers or prices.
+- Active user preferences: {json.dumps(preferences, ensure_ascii=False)}
+- Executed tool results: {tool_summary}"""
+            contents = []
+            for m in messages[-8:]:
+                if m.get('role') in ('user', 'assistant') and m.get('content'):
+                    role = 'model' if m['role'] == 'assistant' else 'user'
+                    contents.append(types.Content(role=role, parts=[types.Part.from_text(text=m['content'])]))
+            resp = client.models.generate_content(
+                model='gemini-2.5-flash',
+                contents=contents or last_user_msg,
+                config=types.GenerateContentConfig(system_instruction=sys_prompt),
+            )
+            if resp.text:
+                reply_text = resp.text.strip()
+        except Exception as e:
+            print(f"JARVIS Gemini fallback triggered: {e}")
+
+    # Rich deterministic multilingual reply fallback when GEMINI_API_KEY is absent/unavailable
+    if not reply_text:
+        if is_emergency:
+            if lang == "hi":
+                reply_text = "तत्काल सहायता के लिए नीचे दिए गए आधिकारिक सरकारी आपातकालीन नंबरों का उपयोग करें: राष्ट्रीय आपातकाल 112, एम्बुलेंस 108, पुलिस 100, और पर्यटक हेल्पलाइन 1363।"
+            elif lang == "or":
+                reply_text = "ତତକ୍ଷଣାତ୍ ସହାୟତା ପାଇଁ ତଳେ ଥିବା ଅଫିସିଆଲ୍ ସରକାରୀ ହେଲ୍ପଲାଇନ ନମ୍ବରରେ କଲ୍ କରନ୍ତୁ: ଜାତୀୟ ଜରୁରୀକାଳୀନ 112, ଆମ୍ବୁଲାନ୍ସ 108, ପୋଲିସ୍ 100 ଏବଂ ପର୍ଯ୍ୟଟନ ହେଲ୍ପଲାଇନ 1363।"
+            else:
+                reply_text = "For immediate help, use the verified official helplines shown below: 112 (National Emergency), 108 (Ambulance), 100 (Police), and 1363 (24×7 Tourist Helpline)."
+        elif is_plan:
+            if lang == "hi":
+                reply_text = f"मैंने {city} के लिए ₹{budget_total:,} के बजट में {days} दिन की पूरी यात्रा योजना तैयार कर दी है — इसमें दर्शनीय स्थल, बजट विभाजन, होटल और रेस्टोरेंट सुझाव नीचे कार्ड में दिए गए हैं।"
+            elif lang == "or":
+                reply_text = f"ମୁଁ {city} ପାଇଁ ₹{budget_total:,} ବଜେଟରେ {days} ଦିନିଆ ସମ୍ପୂର୍ଣ୍ଣ ଯାତ୍ରା ଯୋଜନା ପ୍ରସ୍ତୁତ କରିଛି। ଦର୍ଶନୀୟ ସ୍ଥାନ, ବଜେଟ ବିବରଣୀ, ହୋଟେଲ ଓ ରେଷ୍ଟୁରାଣ୍ଟ ତାଲିକା ତଳେ ଦେଖନ୍ତୁ।"
+            else:
+                reply_text = f"I've put together a {days}-day {city} trip plan tailored to your ₹{budget_total:,} budget. Below you'll find the day-by-day itinerary, budget breakdown, and matched stays and local restaurants."
+        elif is_nav and any(t["type"] == "navigation" for t in tools_payload):
+            nav = next(t["data"] for t in tools_payload if t["type"] == "navigation")
+            dist_txt = f" (~{nav['distance_km']} km, ~{nav['estimated_mins']} min drive, est. cab ₹{nav['estimated_cab_inr']})" if nav.get("distance_km") else ""
+            if lang == "hi":
+                reply_text = f"{nav['destination']} ({nav['location']}) के लिए मार्ग तैयार है{dist_txt}। नेविगेशन शुरू करने या कैब किराया देखने के लिए नीचे दिए गए कार्ड पर टैप करें।"
+            elif lang == "or":
+                reply_text = f"{nav['destination']} ({nav['location']}) ପାଇଁ ମାର୍ଗ ପ୍ରସ୍ତୁତ ଅଛି{dist_txt}। ତଳେ ଥିବା କାର୍ଡରୁ ନେଭିଗେସନ କିମ୍ବା କ୍ୟାବ୍ ଭଡ଼ା ଦେଖନ୍ତୁ।"
+            else:
+                reply_text = f"I've plotted your route to {nav['destination']} in {nav['location']}{dist_txt}. Use the route card below to open live navigation or compare cab fares."
+        elif is_restaurant and any(t["type"] == "restaurants" for t in tools_payload):
+            if lang == "hi":
+                reply_text = f"यहाँ {city} के पास सबसे अच्छे रेटिंग वाले स्थानीय रेस्टोरेंट हैं — प्रामाणिक ओडिया थाली और स्थानीय व्यंजनों के लिए नीचे कार्ड देखें।"
+            elif lang == "or":
+                reply_text = f"{city} ନିକଟରେ ଥିବା ଶ୍ରେଷ୍ଠ ସ୍ଥାନୀୟ ରେଷ୍ଟୁରାଣ୍ଟଗୁଡ଼ିକର ତାଲିକା ତଳେ ଦିଆଯାଇଛି।"
+            else:
+                reply_text = f"Here are the top-rated local dining spots I found for {city}, featuring authentic Odia cuisine and street favorites."
+        elif is_hotel and any(t["type"] == "hotels" for t in tools_payload):
+            if lang == "hi":
+                reply_text = f"मैंने {city} में आपकी पसंद के अनुसार शीर्ष होटल चुने हैं। विवरण और अनुमानित किराया नीचे दिया गया है।"
+            elif lang == "or":
+                reply_text = f"{city} ରେ ଥିବା ଶ୍ରେଷ୍ଠ ହୋଟେଲଗୁଡ଼ିକର ତାଲିକା ତଳେ ଦିଆଯାଇଛି।"
+            else:
+                reply_text = f"I found top-rated stays in {city}. Compare ratings and indicative nightly rates in the cards below."
+        else:
+            reply_text = get_offline_travel_reply(last_user_msg, language=lang if lang in ["en", "hi", "or", "te", "bn"] else "en")
+
+    return jsonify({
+        "reply": reply_text,
+        "language": lang,
+        "languageName": target_lang_name,
+        "agents": agents_used,
+        "tools": tools_payload,
+        "statusMessage": "Completed",
+    }), 200
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     debug_mode = os.environ.get('FLASK_DEBUG', '0') == '1'

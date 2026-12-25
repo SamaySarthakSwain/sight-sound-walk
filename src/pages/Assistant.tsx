@@ -1,15 +1,43 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useLocation } from "react-router-dom";
-import { Send, Trash2, Bot, Sparkles, Globe, CloudSun, MessageSquare, Mic, MicOff, Compass, MapPin } from "lucide-react";
-import Navigation from "@/components/Navigation";
+import {
+  Send,
+  Trash2,
+  Sparkles,
+  Globe,
+  CloudSun,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Brain,
+  SlidersHorizontal,
+  ShieldAlert,
+  Navigation,
+  Wallet,
+  Building2,
+  UtensilsCrossed,
+  Calendar,
+  BookOpen,
+  Compass,
+  X,
+} from "lucide-react";
+import NavigationBar from "@/components/Navigation";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { useTravelChat, SupportedLanguage, languageLabels } from "@/hooks/useTravelChat";
+import { useTravelChat } from "@/hooks/useTravelChat";
+import {
+  SupportedLanguage,
+  languageLabels,
+  QUICK_PROMPTS_BY_LANG,
+} from "@/lib/assistant/languages";
 import ChatMessage from "@/components/ChatMessage";
 import VoiceGuide from "@/components/VoiceGuide";
 import WeatherReport from "@/components/WeatherReport";
+import { JarvisVisualizer, type AssistantVisualState } from "@/components/assistant/JarvisVisualizer";
 import {
   Select,
   SelectContent,
@@ -19,124 +47,60 @@ import {
 } from "@/components/ui/select";
 import { motion, AnimatePresence } from "framer-motion";
 
-const quickPromptsByLang: Record<SupportedLanguage, string[]> = {
-  en: [
-    "What are the top temples to visit in Bhubaneswar?",
-    "Tell me the history of Konark Sun Temple",
-    "What are the rituals at Jagannath Temple Puri?",
-    "What authentic Odia dishes should I try?",
-    "How can I travel from Bhubaneswar to Puri and Konark?",
-    "What is the best time of year to visit Chilika Lake?",
-  ],
-  or: [
-    "ଭୁବନେଶ୍ୱରର ପ୍ରମୁଖ ମନ୍ଦିରଗୁଡ଼ିକ କ'ଣ କ'ଣ?",
-    "କୋଣାର୍କ ସୂର୍ଯ୍ୟ ମନ୍ଦିରର ଇତିହାସ କୁହନ୍ତୁ",
-    "ପୁରୀ ଜଗନ୍ନାଥ ମନ୍ଦିରର ନୀତିକାନ୍ତି କ'ଣ?",
-    "ଓଡ଼ିଶାର ପ୍ରସିଦ୍ଧ ପାରମ୍ପରିକ ଖାଦ୍ୟ କ'ଣ?",
-    "ଭୁବନେଶ୍ୱରରୁ ପୁରୀ ଏବଂ କୋଣାର୍କ କିପରି ଯିବେ?",
-    "ଚିଲିକା ହ୍ରଦ ପରିଦର୍ଶନ ପାଇଁ ଉପଯୁକ୍ତ ସମୟ କେବେ?",
-  ],
-  hi: [
-    "भुवनेश्वर में घूमने लायक प्रमुख मंदिर कौन से हैं?",
-    "कोणार्क सूर्य मंदिर का इतिहास बताइए",
-    "पुरी जगन्नाथ मंदिर की मुख्य रीतियां क्या हैं?",
-    "ओडिशा के प्रसिद्ध प्रामाणिक व्यंजन कौन से हैं?",
-    "भुवनेश्वर से पुरी और कोणार्क की यात्रा कैसे करें?",
-    "चिल्का झील घूमने का सबसे अच्छा समय कब है?",
-  ],
-  bn: [
-    "ভুবনেশ্বরের প্রধান মন্দিরগুলি কি কি?",
-    "কোণার্ক সূর্য মন্দিরের ইতিহাস বলুন",
-    "পুরী জগন্নাথ মন্দিরের প্রধান রীতিনীতি কি কি?",
-    "ওড়িশার বিখ্যাত ঐতিহ্যবাহী খাবার কি কি?",
-    "ভুবনেশ্বর থেকে পুরী এবং কোণার্ক কিভাবে যাবেন?",
-    "চিল্কা হ্রদ ভ্রমণের সেরা সময় কোনটি?",
-  ],
-  te: [
-    "భువనేశ్వర్‌లో సందర్శించాల్సిన ముఖ్యమైన దేవాలయాలు ఏమిటి?",
-    "కోణార్క్ సూర్య దేవాలయం చరిత్ర చెప్పండి",
-    "పూరీ జగన్నాథ ఆలయ ముఖ్యమైన ఆచారాలు ఏమిటి?",
-    "ఒడిశా ప్రసిద్ధ సాంప్రదాయ వంటకాలు ఏమిటి?",
-    "భువనేశ్వర్ నుండి పూరీ మరియు కోణార్క్ ఎలా వెళ్ళాలి?",
-    "చిలికా సరస్సు సందర్శించడానికి ఉత్తమ సమయం ఏది?",
-  ],
-};
-
-const placeholdersByLang: Record<SupportedLanguage, string> = {
-  en: "Ask about temples, history, food, weather, or rides...",
-  or: "ମନ୍ଦିର, ଇତିହାସ, ଖାଦ୍ୟ, ପାଣିପାଗ କିମ୍ବା ଯାତ୍ରା ବିଷୟରେ ପଚାରନ୍ତୁ...",
-  hi: "मंदिरों, इतिहास, भोजन, मौसम या यात्रा के बारे में पूछें...",
-  bn: "মন্দির, ইতিহাস, খাবার, আবহাওয়া বা ভ্রমণ সম্পর্কে জিজ্ঞাসা করুন...",
-  te: "దేవాలయాలు, చరిత్ర, ఆహారం, వాతావరణం లేదా ప్రయాణం గురించి అడగండి...",
-};
-
-const welcomeTexts: Record<SupportedLanguage, { title: string; subtitle: string; popularQuestions: string }> = {
-  en: {
-    title: "Welcome to Odisha Explorer!",
-    subtitle: "Ask anything about UNESCO heritage monuments, temple rituals, local Odia delicacies, cab routes, or real-time weather.",
-    popularQuestions: "Popular Questions:"
-  },
-  or: {
-    title: "ଓଡ଼ିଶା ଏକ୍ସପ୍ଲୋରରକୁ ସ୍ୱାଗତ!",
-    subtitle: "ୟୁନେସ୍କୋ ଐତିହ୍ୟ ସ୍ମାରକୀ, ମନ୍ଦିର ନୀତିକାନ୍ତି, ଓଡ଼ିଆ ଖାଦ୍ୟ, ଯାତ୍ରା ମାର୍ଗ କିମ୍ବା ଲାଇଭ ପାଣିପାଗ ବିଷୟରେ ପଚାରନ୍ତୁ।",
-    popularQuestions: "ଲୋକପ୍ରିୟ ପ୍ରଶ୍ନ:"
-  },
-  hi: {
-    title: "ओडिशा एक्सप्लोरर में आपका स्वागत है!",
-    subtitle: "यूनेस्को विरासत स्थलों, मंदिर की रीतियों, ओडिया व्यंजनों, यात्रा मार्गों या मौसम के बारे में कुछ भी पूछें।",
-    popularQuestions: "लोकप्रिय प्रश्न:"
-  },
-  bn: {
-    title: "ওড়িশা এক্সপ্লোরারে আপনাকে স্বাগতম!",
-    subtitle: "ইউনেস্কো ঐতিহ্যবাহী স্থান, মন্দিরের রীতিনীতি, ওড়িয়া খাবার বা আবহাওয়া সম্পর্কে যেকোনো প্রশ্ন করুন।",
-    popularQuestions: "জনপ্রিয় প্রশ্ন:"
-  },
-  te: {
-    title: "ఒడిశా ఎక్స్‌ప్లోరర్‌కి స్వాగతం!",
-    subtitle: "యునెస్కో వారసత్వ ప్రదేశాలు, ఆలయ ఆచారాలు, ఒడియా వంటకాలు లేదా వాతావరణం గురించి ఏదైనా అడగండి.",
-    popularQuestions: "ప్రముఖ ప్రశ్నలు:"
-  }
-};
+const AGENT_CAPABILITIES = [
+  { id: "plan", label: "Trip Planner", icon: Calendar, prompt: "Plan a 3-day trip to Puri under ₹5,000" },
+  { id: "research", label: "Destinations", icon: Compass, prompt: "Top heritage attractions in Bhubaneswar" },
+  { id: "hotels", label: "Hotels", icon: Building2, prompt: "Best hotels in Puri" },
+  { id: "food", label: "Restaurants", icon: UtensilsCrossed, prompt: "Find the best restaurants near Bhubaneswar" },
+  { id: "nav", label: "Navigation", icon: Navigation, prompt: "Take me to Konark Sun Temple" },
+  { id: "budget", label: "Budget", icon: Wallet, prompt: "Estimate a 3-day trip budget under ₹5,000" },
+  { id: "culture", label: "Culture", icon: BookOpen, prompt: "Famous cultural quotes & heritage of Odisha" },
+  { id: "sos", label: "Emergency", icon: ShieldAlert, prompt: "Emergency help & official helpline numbers" },
+];
 
 const Assistant = () => {
   const location = useLocation();
   const [input, setInput] = useState("");
+  const [showMemoryDrawer, setShowMemoryDrawer] = useState(false);
   const [activeTab, setActiveTab] = useState(location.state?.proactiveMonument ? "voice" : "chat");
-  const { 
-    messages, 
-    isLoading, 
-    error, 
-    sendMessage, 
-    clearChat, 
-    language, 
+
+  const {
+    messages,
+    isLoading,
+    isExecuting,
+    activeAgent,
+    statusMessage,
+    error,
+    sendMessage,
+    rewindTo,
+    clearChat,
+    clearAllMemory,
+    language,
     setLanguage,
+    prefs,
+    updatePrefs,
     isListening,
     startSpeechInput,
-    stopSpeechInput
+    stopSpeechInput,
   } = useTravelChat();
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-scroll chat to bottom smoothly
   useEffect(() => {
-    if (scrollRef.current) {
+    if (!scrollRef.current) return;
+    if (messages.length === 0 && !isLoading) {
+      scrollRef.current.scrollTo({ top: 0, behavior: "auto" });
+    } else {
       scrollRef.current.scrollTo({
         top: scrollRef.current.scrollHeight,
-        behavior: "smooth"
+        behavior: "smooth",
       });
     }
   }, [messages, isLoading]);
 
-  // Clean up any ongoing TTS speech when switching tabs or unmounting
   useEffect(() => {
-    const currentQuickPrompts = quickPromptsByLang[language] || quickPromptsByLang.en;
-  const currentWelcome = welcomeTexts[language] || welcomeTexts.en;
-  const currentPlaceholder = isListening
-    ? (language === "or" ? "ଆପଣଙ୍କ ସ୍ୱର ଶୁଣୁଛି..." : language === "hi" ? "आपकी आवाज़ सुन रहा हूँ..." : language === "bn" ? "আপনার কণ্ঠ শুনছি..." : language === "te" ? "మీ స్వరం వింటున్నాను..." : "Listening to your voice...")
-    : (placeholdersByLang[language] || placeholdersByLang.en);
-
-  return () => {
+    return () => {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -144,10 +108,20 @@ const Assistant = () => {
   }, [activeTab]);
 
   useEffect(() => {
-    if (error) {
-      toast.error(error);
-    }
+    if (error) toast.error(error);
   }, [error]);
+
+  const visualState: AssistantVisualState = isListening
+    ? "listening"
+    : isExecuting
+      ? "executing"
+      : isLoading
+        ? "thinking"
+        : error
+          ? "error"
+          : "idle";
+
+  const quickPrompts = QUICK_PROMPTS_BY_LANG[language] || QUICK_PROMPTS_BY_LANG.en || [];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,100 +130,204 @@ const Assistant = () => {
     setInput("");
   };
 
-  const handleSuggestionClick = (question: string) => {
+  const handleQuickAction = (prompt: string) => {
     if (isLoading) return;
-    sendMessage(question);
+    setActiveTab("chat");
+    sendMessage(prompt);
   };
 
   const toggleSpeechInput = () => {
     if (isListening) {
       stopSpeechInput();
     } else {
-      const ok = startSpeechInput((text) => {
-        setInput(text);
-      });
+      const ok = startSpeechInput((text) => setInput(text));
       if (!ok) {
-        toast.info("Speech recognition is unavailable in this browser. Please type your query!");
+        toast.info("Speech recognition is unavailable in this browser. Switch to typing or try Chrome/Edge!");
       }
     }
   };
 
-  const currentQuickPrompts = quickPromptsByLang[language] || quickPromptsByLang.en;
-  const currentWelcome = welcomeTexts[language] || welcomeTexts.en;
-  const currentPlaceholder = isListening
-    ? (language === "or" ? "ଆପଣଙ୍କ ସ୍ୱର ଶୁଣୁଛି..." : language === "hi" ? "आपकी आवाज़ सुन रहा हूँ..." : language === "bn" ? "আপনার কণ্ঠ শুনছি..." : language === "te" ? "మీ స్వరం వింటున్నాను..." : "Listening to your voice...")
-    : (placeholdersByLang[language] || placeholdersByLang.en);
-
   return (
     <div className="min-h-screen bg-background flex flex-col selection:bg-primary/20">
-      <Navigation />
-      
-      {/* Main Container */}
-      <div className="pt-16 sm:pt-20 flex-1 flex flex-col max-w-4xl mx-auto w-full px-3 sm:px-6 pb-6">
-        
-        {/* Header with Navigation Tabs & Language Selector */}
-        <div className="py-4 border-b border-border/60">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <div className="flex items-center justify-between flex-wrap gap-4 mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-primary to-orange-600 flex items-center justify-center shadow-lg shadow-primary/20">
-                  <Bot className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-foreground tracking-tight flex items-center gap-2">
-                    Odisha Explorer
-                    <span className="text-[10px] font-semibold bg-primary/10 text-primary border border-primary/20 rounded-full px-2 py-0.5">AI Companion</span>
-                  </h1>
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                    <Compass className="w-3.5 h-3.5 text-primary" />
-                    <span>Real-time heritage guide, voice companion & weather</span>
-                  </p>
-                </div>
+      <NavigationBar />
+
+      <div className="pt-16 sm:pt-20 flex-1 flex flex-col max-w-5xl mx-auto w-full px-3 sm:px-6 pb-5">
+        {/* Futuristic JARVIS HUD Header (Light + Dark Compatible) */}
+        <div className="rounded-3xl border border-border/60 bg-card/75 backdrop-blur-xl shadow-lg px-4 sm:px-6 py-4 mb-3">
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-primary via-orange-500 to-teal-500 flex items-center justify-center shadow-lg shadow-primary/25 ring-2 ring-primary/20 shrink-0">
+                <Sparkles className="w-5 h-5 text-white" />
               </div>
-
-              {/* Language Selector & Controls */}
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/50 border border-border/50 text-xs shadow-sm">
-                  <Globe className="w-3.5 h-3.5 text-primary" />
-                  <Select value={language} onValueChange={(val) => setLanguage(val as SupportedLanguage)}>
-                    <SelectTrigger className="w-[125px] h-7 text-xs border-0 bg-transparent shadow-none focus:ring-0 px-1 font-medium">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(languageLabels).map(([code, label]) => (
-                        <SelectItem key={code} value={code} className="text-xs">
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-lg sm:text-xl font-bold text-foreground tracking-tight">
+                    Odisha Explorer
+                  </h1>
+                  <Badge variant="outline" className="text-[10px] font-mono border-primary/30 text-primary bg-primary/10">
+                    JARVIS AI · 8 Agents
+                  </Badge>
                 </div>
-
-                {activeTab === "chat" && messages.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={clearChat}
-                    className="h-8 px-2.5 text-xs text-muted-foreground hover:text-destructive rounded-full"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 mr-1.5" />
-                    Clear
-                  </Button>
-                )}
+                <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5 font-mono">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      visualState === "idle" ? "bg-emerald-500" : "bg-primary animate-ping"
+                    }`}
+                  />
+                  <span>{activeAgent ? `${activeAgent} active` : statusMessage}</span>
+                </p>
               </div>
             </div>
 
-            {/* Tab Pill Buttons */}
-            <TabsList className="grid w-full max-w-md grid-cols-3 h-10 p-1 bg-muted/60 border border-border/40 rounded-2xl">
-              <TabsTrigger value="chat" className="gap-2 text-xs font-semibold rounded-xl data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm">
+            {/* Right Controls: 15-Language Picker, Memory Drawer, Clear */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-muted/60 border border-border/50">
+                <Globe className="w-3.5 h-3.5 text-primary" />
+                <Select value={language} onValueChange={(v) => setLanguage(v as SupportedLanguage)}>
+                  <SelectTrigger className="w-[140px] h-7 text-xs border-0 bg-transparent shadow-none focus:ring-0 px-1 font-medium">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-72">
+                    {Object.entries(languageLabels).map(([code, label]) => (
+                      <SelectItem key={code} value={code} className="text-xs">
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <Button
+                variant={showMemoryDrawer ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowMemoryDrawer((s) => !s)}
+                className="h-9 px-3 rounded-full text-xs gap-1.5"
+                title="AI Memory & Preferences"
+              >
+                <Brain className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Memory</span>
+              </Button>
+
+              {activeTab === "chat" && messages.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearChat}
+                  className="h-9 px-2.5 text-xs text-muted-foreground hover:text-destructive rounded-full"
+                >
+                  <Trash2 className="w-3.5 h-3.5 sm:mr-1" />
+                  <span className="hidden sm:inline">Clear</span>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Consent-Gated Memory & Personalization Drawer */}
+          <AnimatePresence>
+            {showMemoryDrawer && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="overflow-hidden"
+              >
+                <div className="mt-4 pt-4 border-t border-border/60 grid gap-4 sm:grid-cols-4 items-end">
+                  <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1.5 rounded-2xl bg-muted/40 border border-border/40 p-3">
+                    <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <Brain className="w-3.5 h-3.5 text-primary" /> Session Memory
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        checked={prefs.memoryEnabled}
+                        onCheckedChange={(checked) => updatePrefs({ memoryEnabled: checked })}
+                      />
+                      <span className="text-[11px] text-muted-foreground">
+                        {prefs.memoryEnabled ? "Saved locally" : "Off"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between sm:flex-col sm:items-start gap-1.5 rounded-2xl bg-muted/40 border border-border/40 p-3">
+                    <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-primary" /> Auto-Detect Lang
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        checked={prefs.autoDetectLanguage}
+                        onCheckedChange={(checked) => updatePrefs({ autoDetectLanguage: checked })}
+                      />
+                      <span className="text-[11px] text-muted-foreground">
+                        {prefs.autoDetectLanguage ? "On (15 langs)" : "Manual"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-muted/40 border border-border/40 p-3 space-y-1">
+                    <label className="text-[11px] font-semibold text-foreground flex items-center gap-1">
+                      <SlidersHorizontal className="w-3 h-3 text-primary" /> Default City & Style
+                    </label>
+                    <div className="flex gap-1.5">
+                      <Select value={prefs.homeCity} onValueChange={(v) => updatePrefs({ homeCity: v })}>
+                        <SelectTrigger className="h-7 text-xs bg-background/70">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {["Bhubaneswar", "Puri", "Konark", "Cuttack", "Berhampur", "Gopalpur"].map((c) => (
+                            <SelectItem key={c} value={c} className="text-xs">
+                              {c}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={prefs.travelStyle}
+                        onValueChange={(v) => updatePrefs({ travelStyle: v as "budget" | "balanced" | "luxury" })}
+                      >
+                        <SelectTrigger className="h-7 text-xs bg-background/70">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="budget" className="text-xs">Budget</SelectItem>
+                          <SelectItem value="balanced" className="text-xs">Balanced</SelectItem>
+                          <SelectItem value="luxury" className="text-xs">Luxury</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        clearAllMemory();
+                        toast.success("Conversation history and memory cleared.");
+                      }}
+                      className="h-9 text-xs rounded-xl text-destructive border-destructive/30 hover:bg-destructive/10 gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Wipe Memory
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={() => setShowMemoryDrawer(false)} className="h-9 w-9 rounded-xl">
+                      <X className="w-4 h-4" />
+                    </Button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Mode Tabs */}
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-3">
+            <TabsList className="grid w-full max-w-md grid-cols-3 h-10 p-1 bg-muted/60 border border-border/50 rounded-2xl">
+              <TabsTrigger value="chat" className="gap-1.5 text-xs font-semibold rounded-xl data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm">
                 <MessageSquare className="h-3.5 w-3.5" />
-                Chat
+                Command Chat
               </TabsTrigger>
-              <TabsTrigger value="voice" className="gap-2 text-xs font-semibold rounded-xl data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm">
+              <TabsTrigger value="voice" className="gap-1.5 text-xs font-semibold rounded-xl data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm">
                 <Mic className="h-3.5 w-3.5" />
-                Voice Guide
+                Voice Core
               </TabsTrigger>
-              <TabsTrigger value="weather" className="gap-2 text-xs font-semibold rounded-xl data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm">
+              <TabsTrigger value="weather" className="gap-1.5 text-xs font-semibold rounded-xl data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm">
                 <CloudSun className="h-3.5 w-3.5" />
                 Weather
               </TabsTrigger>
@@ -257,75 +335,93 @@ const Assistant = () => {
           </Tabs>
         </div>
 
-        {/* Tab 1: AI Chat Tab */}
+        {/* Tab 1: Command Chat with Multi-Agent Execution Cards */}
         {activeTab === "chat" ? (
-          <div className="flex-1 min-h-0 flex flex-col mt-3 bg-card/40 rounded-3xl border border-border/50 shadow-xl overflow-hidden backdrop-blur-md">
-            
-            {/* Scrollable Message List */}
-            <div 
-              ref={scrollRef} 
-              className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 min-h-[350px] max-h-[calc(100vh-280px)] scroll-smooth"
+          <div className="flex-1 min-h-0 flex flex-col bg-card/55 rounded-3xl border border-border/60 shadow-xl overflow-hidden backdrop-blur-xl">
+            <div
+              ref={scrollRef}
+              className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-2 min-h-[280px] max-h-[calc(100vh-345px)] scroll-smooth"
             >
               {messages.length === 0 ? (
-                <div className="py-8 px-2 max-w-lg mx-auto text-center space-y-6 animate-in fade-in duration-300">
-                  <div className="w-16 h-16 mx-auto rounded-3xl bg-primary/10 border border-primary/20 flex items-center justify-center shadow-inner">
-                    <Sparkles className="w-8 h-8 text-primary animate-pulse" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-foreground">
-                      {currentWelcome.title}
+                <div className="py-4 px-2 max-w-2xl mx-auto text-center space-y-5">
+                  <JarvisVisualizer
+                    state={visualState}
+                    statusText={statusMessage}
+                    activeAgent={activeAgent}
+                    onClick={() => setActiveTab("voice")}
+                    size="lg"
+                  />
+
+                  <div className="space-y-1">
+                    <h2 className="text-lg sm:text-xl font-bold text-foreground">
+                      How can I guide your Odisha journey today?
                     </h2>
-                    <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
-                      {currentWelcome.subtitle}
+                    <p className="text-xs text-muted-foreground max-w-lg mx-auto">
+                      One intelligent assistant backed by 8 specialized tourism agents — speaks and understands 15 languages, plans budgeted trips, discovers local food & stays, navigates routes, and surfaces verified emergency helplines.
                     </p>
                   </div>
 
-                  {/* Starter Suggestions */}
-                  <div className="space-y-2 text-left pt-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80 px-1">
-                      {currentWelcome.popularQuestions}
-                    </p>
-                    <div className="grid gap-2">
-                      {currentQuickPrompts.slice(0, 4).map((q, i) => (
+                  {/* 8 Real Specialized Agent Action Tiles */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left pt-1">
+                    {AGENT_CAPABILITIES.map((cap) => {
+                      const Icon = cap.icon;
+                      return (
                         <button
-                          key={i}
-                          onClick={() => handleSuggestionClick(q)}
-                          className="text-left p-3 rounded-2xl bg-muted/40 hover:bg-primary/10 border border-border/40 hover:border-primary/30 transition-all text-xs text-foreground font-medium flex items-center justify-between group shadow-sm"
+                          key={cap.id}
+                          onClick={() => handleQuickAction(cap.prompt)}
+                          className="group p-3 rounded-2xl border border-border/50 bg-background/60 hover:bg-primary/10 hover:border-primary/40 transition-all text-left flex flex-col gap-1.5 shadow-sm"
                         >
-                          <span>{q}</span>
-                          <Send className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors flex-shrink-0 ml-2" />
+                          <Icon className="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
+                          <span className="text-xs font-semibold text-foreground">{cap.label}</span>
                         </button>
-                      ))}
-                    </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Prompt Starters */}
+                  <div className="flex flex-wrap justify-center gap-2 pt-1">
+                    {quickPrompts.slice(0, 4).map((q, i) => (
+                      <button
+                        key={i}
+                        onClick={() => handleQuickAction(q)}
+                        className="text-xs px-3 py-1.5 rounded-full bg-muted/60 hover:bg-primary/15 border border-border/50 hover:border-primary/40 text-foreground transition-all"
+                      >
+                        {q}
+                      </button>
+                    ))}
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-1">
                   <AnimatePresence initial={false}>
                     {messages.map((msg, i) => (
                       <motion.div
-                        key={i}
+                        key={msg.id || i}
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0 }}
-                        transition={{ duration: 0.2 }}
+                        transition={{ duration: 0.18 }}
                       >
-                        <ChatMessage role={msg.role} content={msg.content} language={language} />
+                        <ChatMessage
+                          role={msg.role}
+                          content={msg.content}
+                          language={msg.language || language}
+                          agents={msg.agents}
+                          tools={msg.tools}
+                          interrupted={msg.interrupted}
+                          onRewind={() => rewindTo(i)}
+                        />
                       </motion.div>
                     ))}
                     {isLoading && (
                       <motion.div
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
-                        className="flex gap-3 p-4 items-center"
+                        className="flex gap-3 px-4 py-3 items-center"
                       >
-                        <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-orange-600 flex items-center justify-center shadow">
-                          <Bot className="w-4 h-4 text-white" />
-                        </div>
-                        <div className="bg-muted/70 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-1.5 border border-border/40">
-                          <span className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.3s]" />
-                          <span className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.15s]" />
-                          <span className="w-2 h-2 bg-primary rounded-full animate-bounce" />
+                        <JarvisVisualizer state={isExecuting ? "executing" : "thinking"} size="sm" />
+                        <div className="rounded-2xl bg-muted/70 border border-border/50 px-4 py-2.5 text-xs text-muted-foreground font-mono">
+                          {statusMessage}
                         </div>
                       </motion.div>
                     )}
@@ -334,15 +430,15 @@ const Assistant = () => {
               )}
             </div>
 
-            {/* Quick Suggestion Chips (Horizontally Scrollable) */}
+            {/* Scrollable quick chips after conversation starts */}
             {messages.length > 0 && (
-              <div className="px-4 py-2 border-t border-border/40 overflow-x-auto whitespace-nowrap scrollbar-none flex gap-2 bg-muted/20">
-                {currentQuickPrompts.map((q, idx) => (
+              <div className="px-4 py-1.5 border-t border-border/40 overflow-x-auto whitespace-nowrap flex gap-2 bg-muted/20 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {quickPrompts.map((q, idx) => (
                   <button
                     key={idx}
-                    onClick={() => handleSuggestionClick(q)}
+                    onClick={() => handleQuickAction(q)}
                     disabled={isLoading}
-                    className="text-[11px] px-3 py-1 rounded-full bg-background/80 hover:bg-primary/10 border border-border/50 hover:border-primary/40 text-muted-foreground hover:text-foreground transition-all flex-shrink-0"
+                    className="text-[11px] px-3 py-1 rounded-full bg-background/85 hover:bg-primary/10 border border-border/50 hover:border-primary/40 text-muted-foreground hover:text-foreground transition-all flex-shrink-0"
                   >
                     {q}
                   </button>
@@ -359,11 +455,11 @@ const Assistant = () => {
                   size="icon"
                   onClick={toggleSpeechInput}
                   className={`h-10 w-10 rounded-2xl flex-shrink-0 border-border/60 transition-all ${
-                    isListening 
-                      ? "bg-red-500/20 text-red-500 border-red-500/40 animate-pulse" 
+                    isListening
+                      ? "bg-emerald-500/20 text-emerald-500 border-emerald-500/40 animate-pulse"
                       : "hover:bg-primary/10 hover:text-primary"
                   }`}
-                  title={isListening ? "Stop listening" : "Speak question"}
+                  title={isListening ? "Stop listening" : "Speak in any of 15 languages"}
                 >
                   {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                 </Button>
@@ -372,14 +468,18 @@ const Assistant = () => {
                   ref={inputRef}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder={currentPlaceholder}
+                  placeholder={
+                    isListening
+                      ? "Listening to your voice..."
+                      : "Ask JARVIS in any language — plan a trip, find food, navigate, or emergency help..."
+                  }
                   disabled={isLoading}
-                  className="flex-1 h-10 text-xs sm:text-sm rounded-2xl bg-muted/40 border-border/60 focus-visible:ring-primary shadow-inner"
+                  className="flex-1 h-10 text-xs sm:text-sm rounded-2xl bg-muted/40 border-border/60 focus-visible:ring-primary"
                 />
 
-                <Button 
-                  type="submit" 
-                  aria-label="Send message" 
+                <Button
+                  type="submit"
+                  aria-label="Send message"
                   disabled={!input.trim() || isLoading}
                   className="h-10 px-4 rounded-2xl gap-1.5 shadow-md shadow-primary/20 font-semibold"
                 >
@@ -390,13 +490,15 @@ const Assistant = () => {
             </div>
           </div>
         ) : activeTab === "voice" ? (
-          /* Tab 2: Voice Guide Tab */
-          <div className="flex-1 py-4 sm:py-6">
-            <VoiceGuide language={language} onLanguageChange={setLanguage} />
+          <div className="flex-1 py-2 sm:py-4">
+            <VoiceGuide
+              language={language}
+              onLanguageChange={setLanguage}
+              autoDetect={prefs.autoDetectLanguage}
+            />
           </div>
         ) : (
-          /* Tab 3: Live Weather Report Tab */
-          <div className="flex-1 py-4 sm:py-6">
+          <div className="flex-1 py-2 sm:py-4">
             <WeatherReport />
           </div>
         )}

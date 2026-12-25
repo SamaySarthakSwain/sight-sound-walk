@@ -1,12 +1,34 @@
 import { useState, useCallback, useRef, useEffect, FC } from "react";
 import { getApiUrl } from "@/lib/apiConfig";
-import { Mic, MicOff, Volume2, Loader2, Camera, CameraOff, X, Sparkles, AudioLines, Radio, Upload, RefreshCw, Send, MessageSquare } from "lucide-react";
+import {
+  Camera,
+  CameraOff,
+  X,
+  Sparkles,
+  Upload,
+  RefreshCw,
+  Send,
+  MessageSquare,
+  Globe,
+  Hand,
+  Mic,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { SupportedLanguage, languageLabels } from "@/hooks/useTravelChat";
+import {
+  SupportedLanguage,
+  languageLabels,
+  speechLangCodes,
+  detectLanguage,
+  selectBestVoice,
+} from "@/lib/assistant/languages";
+import { SentenceSplitter, EchoGuard } from "@/lib/assistant/voiceEngine";
+import { JarvisVisualizer, type AssistantVisualState } from "@/components/assistant/JarvisVisualizer";
+import { AgentToolCards, type AgentBadge, type ToolResult } from "@/components/assistant/AgentToolCards";
 import {
   Select,
   SelectContent,
@@ -14,34 +36,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Globe } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useTTSVoice } from "@/hooks/useTTSVoice";
 
-// Web Speech API types
 interface SpeechRecognitionEvent extends Event {
   results: SpeechRecognitionResultList;
   resultIndex: number;
 }
-
 interface SpeechRecognitionResultList {
   length: number;
   item(index: number): SpeechRecognitionResult;
   [index: number]: SpeechRecognitionResult;
 }
-
 interface SpeechRecognitionResult {
   isFinal: boolean;
   length: number;
   item(index: number): SpeechRecognitionAlternative;
   [index: number]: SpeechRecognitionAlternative;
 }
-
 interface SpeechRecognitionAlternative {
   transcript: string;
   confidence: number;
 }
-
 interface SpeechRecognition extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
@@ -62,634 +77,537 @@ declare global {
   }
 }
 
-interface ConversationMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
-const speechLangCodes: Record<SupportedLanguage, string> = {
-  en: "en-IN",
-  hi: "hi-IN",
-  or: "or-IN",
-  te: "te-IN",
-  bn: "bn-IN",
-};
-
-const guideTitles: Record<SupportedLanguage, { title: string; subtitle: string; speakNotice: string; tapToTalk: string; tapToStop: string; listening: string; speaking: string; thinking: string; youSaid: string; guideReply: string; placeholder: string }> = {
-  en: {
-    title: "Your Travel Guide",
-    subtitle: "Instant voice-to-voice narration",
-    speakNotice: "💡 Speak naturally — conversation flows automatically",
-    tapToTalk: "Tap to Talk",
-    tapToStop: "Tap to Stop",
-    listening: "Listening...",
-    speaking: "Speaking",
-    thinking: "Thinking...",
-    youSaid: "You said",
-    guideReply: "Guide Reply",
-    placeholder: "Ask about any temple or place..."
-  },
-  or: {
-    title: "ଆପଣଙ୍କ ଭ୍ରମଣ ଗାଇଡ୍",
-    subtitle: "ତତକ୍ଷଣାତ୍ ସ୍ୱର-ଆଧାରିତ ମାର୍ଗଦର୍ଶନ",
-    speakNotice: "💡 ସ୍ୱାଭାବିକ ଭାବେ କୁହନ୍ତୁ — ସିଧାସଳଖ ଓଡ଼ିଆରେ କଥା ହୁଅନ୍ତୁ",
-    tapToTalk: "କଥା ହୁଅନ୍ତୁ",
-    tapToStop: "ବନ୍ଦ କରନ୍ତୁ",
-    listening: "ଶୁଣୁଛି...",
-    speaking: "କହୁଛି",
-    thinking: "ଭାବୁଛି...",
-    youSaid: "ଆପଣ କହିଲେ",
-    guideReply: "ଗାଇଡ୍ ଉତ୍ତର",
-    placeholder: "ମନ୍ଦିର କିମ୍ବା ସ୍ଥାନ ବିଷୟରେ ପଚାରନ୍ତୁ..."
-  },
-  hi: {
-    title: "आपका यात्रा गाइड",
-    subtitle: "त्वरित आवाज़-से-आवाज़ वार्तालाप",
-    speakNotice: "💡 स्वाभाविक रूप से बोलें — बातचीत जारी रहेगी",
-    tapToTalk: "बोलने के लिए टैप करें",
-    tapToStop: "रोकने के लिए टैप करें",
-    listening: "सुन रहा हूँ...",
-    speaking: "बोल रहा हूँ",
-    thinking: "सोच रहा हूँ...",
-    youSaid: "आपने कहा",
-    guideReply: "गाइड का उत्तर",
-    placeholder: "किसी भी मंदिर या स्थान के बारे में पूछें..."
-  },
-  bn: {
-    title: "আপনার ভ্রমণ গাইড",
-    subtitle: "তাত্ক্ষণিক ভয়েস নির্দেশনা",
-    speakNotice: "💡 স্বাভাবিকভাবে বলুন — কথোপকথন চালু থাকবে",
-    tapToTalk: "কথা বলতে ট্যাপ করুন",
-    tapToStop: "থামাতে ট্যাপ করুন",
-    listening: "শুনছি...",
-    speaking: "বলছি",
-    thinking: "ভাবছি...",
-    youSaid: "আপনি বলেছেন",
-    guideReply: "গাইড উত্তর",
-    placeholder: "যেকোনো মন্দির বা স্থান সম্পর্কে জিজ্ঞাসা করুন..."
-  },
-  te: {
-    title: "మీ ప్రయాణ గైడ్",
-    subtitle: "తక్షణ వాయిస్ మార్గదర్శకత్వం",
-    speakNotice: "💡 సహజంగా మాట్లాడండి — సంభాషణ కొనసాగుతుంది",
-    tapToTalk: "మాట్లాడటానికి నొక్కండి",
-    tapToStop: "ఆపడానికి నొక్కండి",
-    listening: "వింటున్నాను...",
-    speaking: "మాట్లాడుతున్నాను",
-    thinking: "ఆలోచిస్తున్నాను...",
-    youSaid: "మీరు చెప్పారు",
-    guideReply: "గైడ్ సమాధానం",
-    placeholder: "ఏదైనా దేవాలయం లేదా ప్రదేశం గురించి అడగండి..."
-  }
-};
-
-const getVoiceGuideUrl = () => getApiUrl("/api/ai/voice-guide");
-
 interface VoiceGuideProps {
   language?: SupportedLanguage;
   onLanguageChange?: (lang: SupportedLanguage) => void;
+  autoDetect?: boolean;
 }
 
 const VoiceGuide: FC<VoiceGuideProps> = ({
   language: externalLanguage,
   onLanguageChange,
+  autoDetect = true,
 }) => {
-  const { preferredVoice, lang: ttsLang } = useTTSVoice();
   const [internalLanguage, setInternalLanguage] = useState<SupportedLanguage>("en");
   const language = externalLanguage ?? internalLanguage;
   const setLanguage = onLanguageChange ?? setInternalLanguage;
 
-  const [isListening, setIsListening] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [transcript, setTranscript] = useState("");
-  const [response, setResponse] = useState("");
+  const [visualState, setVisualState] = useState<AssistantVisualState>("idle");
+  const [statusText, setStatusText] = useState("Ready — Tap the core to speak");
+  const [activeAgent, setActiveAgent] = useState<string | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [isConversationActive, setIsConversationActive] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [partialTranscript, setPartialTranscript] = useState("");
+  const [finalUserText, setFinalUserText] = useState("");
+  const [replyText, setReplyText] = useState("");
+  const [executedAgents, setExecutedAgents] = useState<AgentBadge[]>([]);
+  const [executedTools, setExecutedTools] = useState<ToolResult[]>([]);
+  const [wasInterrupted, setWasInterrupted] = useState(false);
+  const [history, setHistory] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
   const [textInput, setTextInput] = useState("");
   const [showTextInput, setShowTextInput] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
-
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [conversationHistory, setConversationHistory] = useState<ConversationMessage[]>([]);
-  const [isConversationActive, setIsConversationActive] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const shouldRestartRef = useRef(false);
-  
-  // Streaming speech synthesis queue for instant response
-  const speechQueueRef = useRef<string[]>([]);
-  const isCurrentlySpeakingRef = useRef<boolean>(false);
-  const streamFinishedRef = useRef<boolean>(false);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const meterRafRef = useRef<number>(0);
 
-  const ring1Ref = useRef<HTMLDivElement>(null);
-  const ring2Ref = useRef<HTMLDivElement>(null);
-  const ring3Ref = useRef<HTMLDivElement>(null);
+  const shouldLoopRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const isProcessingRef = useRef(false);
+  const isMutedRef = useRef(false);
+  const speechQueueRef = useRef<string[]>([]);
+  const echoGuardRef = useRef(new EchoGuard());
+  const splitterRef = useRef(new SentenceSplitter());
+  const abortFetchRef = useRef<AbortController | null>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
 
   const { toast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
 
-  const isSpeechSupported = typeof window !== "undefined" && Boolean(
-    window.SpeechRecognition || window.webkitSpeechRecognition
-  );
-
-  // Proactive location nudge handler
-  useEffect(() => {
-    if (location.state?.proactiveMonument) {
-      const monument = location.state.proactiveMonument;
-      if (!isConversationActive) {
-        setIsConversationActive(true);
-        shouldRestartRef.current = true;
-      }
-      handleProactiveNudge(monument.title);
-      navigate(location.pathname, { replace: true, state: {} });
-    }
-  }, [location.state?.proactiveMonument, isConversationActive, navigate]);
+  const isSpeechSupported =
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   useEffect(() => {
-    const handleNudge = (event: CustomEvent<{ monument: { title: string } }>) => {
-      const { monument } = event.detail;
-      if (!isConversationActive) {
-        setIsConversationActive(true);
-        shouldRestartRef.current = true;
-      }
-      handleProactiveNudge(monument.title);
-    };
-
-    window.addEventListener("proactive-nudge", handleNudge as EventListener);
-    return () => {
-      window.removeEventListener("proactive-nudge", handleNudge as EventListener);
-      stopCamera();
-      stopConversation();
-    };
-  }, [isConversationActive, language]);
-
-  // Audio visualization pulse rings (Crash-proof 60fps RAF animation)
-  useEffect(() => {
-    let animId: number;
-    let t = 0;
-
-    const animateRings = () => {
-      t += 0.05;
-      if (isSpeaking) {
-        // Dynamic voice wave pulses matching speech rhythm
-        const s1 = 1 + Math.abs(Math.sin(t * 1.8)) * 0.22;
-        const s2 = 1 + Math.abs(Math.sin(t * 1.3 + 0.5)) * 0.38;
-        const s3 = 1 + Math.abs(Math.sin(t * 0.9 + 1.0)) * 0.55;
-        if (ring1Ref.current) ring1Ref.current.style.transform = `scale(${s1})`;
-        if (ring2Ref.current) ring2Ref.current.style.transform = `scale(${s2})`;
-        if (ring3Ref.current) ring3Ref.current.style.transform = `scale(${s3})`;
-      } else if (isListening) {
-        // Gentle rhythmic breathing pulse while listening
-        const s1 = 1 + Math.abs(Math.sin(t * 0.9)) * 0.12;
-        const s2 = 1 + Math.abs(Math.sin(t * 0.9)) * 0.22;
-        const s3 = 1 + Math.abs(Math.sin(t * 0.9)) * 0.35;
-        if (ring1Ref.current) ring1Ref.current.style.transform = `scale(${s1})`;
-        if (ring2Ref.current) ring2Ref.current.style.transform = `scale(${s2})`;
-        if (ring3Ref.current) ring3Ref.current.style.transform = `scale(${s3})`;
-      } else {
-        if (ring1Ref.current) ring1Ref.current.style.transform = "scale(1)";
-        if (ring2Ref.current) ring2Ref.current.style.transform = "scale(1)";
-        if (ring3Ref.current) ring3Ref.current.style.transform = "scale(1)";
-      }
-      animId = requestAnimationFrame(animateRings);
-    };
-
-    animId = requestAnimationFrame(animateRings);
-    return () => {
-      if (animId) cancelAnimationFrame(animId);
-    };
-  }, [isSpeaking, isListening]);
-
-  // Speech synthesis sentence player — seamless streaming queue
-  const playNextSentence = useCallback(() => {
-    if (!speechQueueRef.current.length) {
-      isCurrentlySpeakingRef.current = false;
-      if (streamFinishedRef.current) {
-        setIsSpeaking(false);
-        // Automatically resume listening if in active conversation mode
-        if (shouldRestartRef.current) {
-          setTimeout(() => {
-            if (shouldRestartRef.current) {
-              startListening();
-            }
-          }, 350);
-        }
-      }
-      return;
-    }
-
-    const nextSentence = speechQueueRef.current.shift()!;
-    isCurrentlySpeakingRef.current = true;
-    setIsSpeaking(true);
-    setIsProcessing(false);
-
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      isCurrentlySpeakingRef.current = false;
-      setIsSpeaking(false);
-      return;
-    }
-
-    const clean = nextSentence.replace(/[*#_`~]/g, "").trim();
-    if (!clean) {
-      playNextSentence();
-      return;
-    }
-
-    try {
-      const utterance = new SpeechSynthesisUtterance(clean);
-      if (preferredVoice) {
-        utterance.voice = preferredVoice;
-        utterance.lang = preferredVoice.lang;
-      } else {
-        utterance.lang = speechLangCodes[language] ?? ttsLang ?? "en-IN";
-      }
-      utterance.rate = 1.05;
-      utterance.pitch = 1.0;
-
-      utterance.onend = () => {
-        playNextSentence();
-      };
-
-      utterance.onerror = (e) => {
-        console.warn("Speech synthesis notice:", e);
-        playNextSentence();
-      };
-
-      window.speechSynthesis.speak(utterance);
-    } catch (err) {
-      console.warn("Utterance error:", err);
-      playNextSentence();
-    }
-  }, [language, preferredVoice, ttsLang]);
-
-  const queueSentence = useCallback((sentence: string) => {
-    const clean = sentence.trim();
-    if (!clean) return;
-    speechQueueRef.current.push(clean);
-    if (!isCurrentlySpeakingRef.current) {
-      playNextSentence();
-    }
-  }, [playNextSentence]);
-
-  // Create SpeechRecognition safely
-  const createRecognition = useCallback(() => {
-    try {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognition) return null;
-
-      const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      recognition.lang = speechLangCodes[language] || "en-IN";
-      return recognition;
-    } catch (e) {
-      console.warn("SpeechRecognition init error:", e);
-      return null;
-    }
-  }, [language]);
-
-  // Handle streaming AI response with INSTANT sentence-by-sentence audio playback
-  const streamResponse = useCallback(async (userMessage: string, image: string | null) => {
-    setIsProcessing(true);
-    setResponse("");
-    speechQueueRef.current = [];
-    isCurrentlySpeakingRef.current = false;
-    streamFinishedRef.current = false;
-
-    // Immediately stop any previously playing speech
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    isMutedRef.current = isMuted;
+    if (isMuted && typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
+      speechQueueRef.current = [];
+      isSpeakingRef.current = false;
     }
+  }, [isMuted]);
 
-    let fullResponse = "";
-    let streamBuffer = "";
+  // Preload browser speech voices
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const load = () => {
+      voicesRef.current = window.speechSynthesis.getVoices();
+    };
+    load();
+    window.speechSynthesis.onvoiceschanged = load;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
 
+  // Stop Web Audio mic RMS meter
+  const stopMicMeter = useCallback(() => {
+    if (meterRafRef.current) cancelAnimationFrame(meterRafRef.current);
+    meterRafRef.current = 0;
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setAudioLevel(0);
+  }, []);
+
+  // Start real-time Web Audio AnalyserNode mic level meter for waveform reactivity
+  const startMicMeter = useCallback(async () => {
+    if (micStreamRef.current || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
     try {
-      const resp = await fetch(getVoiceGuideUrl(), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
         },
-        body: JSON.stringify({
-          message: userMessage,
-          image,
-          language,
-          conversationHistory: conversationHistory.slice(-6),
-        }),
+        video: false,
       });
+      micStreamRef.current = stream;
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
 
-      if (!resp.ok) throw new Error("Failed to get response");
-
-      const reader = resp.body?.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (reader) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        let newlineIndex: number;
-        while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
-          let line = buffer.slice(0, newlineIndex);
-          buffer = buffer.slice(newlineIndex + 1);
-
-          if (line.endsWith("\r")) line = line.slice(0, -1);
-          if (line.startsWith(":") || line.trim() === "") continue;
-          if (!line.startsWith("data: ")) continue;
-
-          const jsonStr = line.slice(6).trim();
-          if (jsonStr === "[DONE]") break;
-
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) {
-              fullResponse += content;
-              setResponse(fullResponse);
-              streamBuffer += content;
-
-              // Extract complete sentences on punctuation (. ! ? or newline) for INSTANT speech
-              const sentenceEndRegex = /([.!?\n]+)(\s+|$)/;
-              let match = sentenceEndRegex.exec(streamBuffer);
-              while (match) {
-                const sentenceEnd = match.index + match[1].length;
-                const sentence = streamBuffer.slice(0, sentenceEnd).trim();
-                streamBuffer = streamBuffer.slice(sentenceEnd).trim();
-
-                if (sentence.length > 2) {
-                  queueSentence(sentence);
-                }
-                match = sentenceEndRegex.exec(streamBuffer);
-              }
-            }
-          } catch {
-            buffer = line + "\n" + buffer;
-            break;
-          }
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sum += v * v;
         }
-      }
-
-      // Stream finished — queue any remaining words
-      streamFinishedRef.current = true;
-      if (streamBuffer.trim().length > 0) {
-        queueSentence(streamBuffer.trim());
-      } else if (!speechQueueRef.current.length && !isCurrentlySpeakingRef.current) {
-        setIsSpeaking(false);
-      }
-
-      // Update conversation history
-      setConversationHistory(prev => [
-        ...prev,
-        { role: "user", content: userMessage },
-        { role: "assistant", content: fullResponse },
-      ]);
-
-      setCapturedImage(null);
-    } catch (err) {
-      console.error("API error:", err);
-      toast({
-        variant: "destructive",
-        title: "Voice Guide Error",
-        description: "Could not retrieve voice response. Please try again.",
-      });
-      setIsProcessing(false);
-      setIsSpeaking(false);
-      if (shouldRestartRef.current) {
-        setTimeout(() => startListening(), 800);
-      }
+        const rms = Math.sqrt(sum / data.length);
+        setAudioLevel(Math.min(1, rms * 4.5));
+        meterRafRef.current = requestAnimationFrame(tick);
+      };
+      meterRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // SpeechRecognition may still work without separate meter
     }
-  }, [language, conversationHistory, toast, queueSentence]);
+  }, []);
 
-  // Proactive audio guide
-  const handleProactiveNudge = useCallback(async (monumentName: string) => {
-    setIsProcessing(true);
-    setResponse("");
-    speechQueueRef.current = [];
-    isCurrentlySpeakingRef.current = false;
-    streamFinishedRef.current = false;
-
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+  const resumeListeningSoon = useCallback((delayMs = 300) => {
+    if (!shouldLoopRef.current) {
+      setVisualState("idle");
+      setStatusText("Ready — Tap the core to speak");
+      return;
     }
+    setTimeout(() => {
+      if (shouldLoopRef.current && !isSpeakingRef.current && !isProcessingRef.current) {
+        startRecognition();
+      }
+    }, delayMs);
+  }, []);
 
-    let fullResponse = "";
-    let streamBuffer = "";
-
-    try {
-      const resp = await fetch(getVoiceGuideUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          isProactive: true,
-          monumentName,
-          language,
-          conversationHistory: conversationHistory.slice(-6),
-        }),
-      });
-
-      if (!resp.ok) throw new Error("Failed to get response");
-
-      const reader = resp.body?.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (reader) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        let newlineIndex: number;
-        while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
-          let line = buffer.slice(0, newlineIndex);
-          buffer = buffer.slice(newlineIndex + 1);
-
-          if (line.endsWith("\r")) line = line.slice(0, -1);
-          if (line.startsWith(":") || line.trim() === "") continue;
-          if (!line.startsWith("data: ")) continue;
-
-          const jsonStr = line.slice(6).trim();
-          if (jsonStr === "[DONE]") break;
-
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const content = parsed.choices?.[0]?.delta?.content;
-            if (content) {
-              fullResponse += content;
-              setResponse(fullResponse);
-              streamBuffer += content;
-
-              const sentenceEndRegex = /([.!?\n]+)(\s+|$)/;
-              let match = sentenceEndRegex.exec(streamBuffer);
-              while (match) {
-                const sentenceEnd = match.index + match[1].length;
-                const sentence = streamBuffer.slice(0, sentenceEnd).trim();
-                streamBuffer = streamBuffer.slice(sentenceEnd).trim();
-
-                if (sentence.length > 2) {
-                  queueSentence(sentence);
-                }
-                match = sentenceEndRegex.exec(streamBuffer);
-              }
-            }
-          } catch {
-            buffer = line + "\n" + buffer;
-            break;
-          }
+  const playNextChunk = useCallback(
+    (langCode: SupportedLanguage) => {
+      if (isMutedRef.current || !speechQueueRef.current.length) {
+        isSpeakingRef.current = false;
+        if (!isProcessingRef.current) {
+          resumeListeningSoon(380);
         }
-      }
-
-      streamFinishedRef.current = true;
-      if (streamBuffer.trim().length > 0) {
-        queueSentence(streamBuffer.trim());
-      }
-
-      setConversationHistory(prev => [
-        ...prev,
-        { role: "assistant", content: fullResponse },
-      ]);
-    } catch (err) {
-      console.error("Proactive API error:", err);
-      setIsProcessing(false);
-      setIsSpeaking(false);
-    }
-  }, [language, conversationHistory, queueSentence]);
-
-  // Start listening safely
-  const startListening = useCallback(() => {
-    try {
-      if (isSpeaking || isCurrentlySpeakingRef.current) {
-        speechQueueRef.current = [];
-        window.speechSynthesis?.cancel();
-        isCurrentlySpeakingRef.current = false;
-        setIsSpeaking(false);
-      }
-
-      const recognition = createRecognition();
-      if (!recognition) {
-        setShowTextInput(true);
-        toast({
-          title: "Microphone Voice Input",
-          description: "Speech recognition is unavailable in this browser. You can type below to hear the voice guide!",
-        });
-        setIsListening(false);
-        setIsConversationActive(false);
-        shouldRestartRef.current = false;
         return;
       }
 
-      recognitionRef.current = recognition;
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        speechQueueRef.current = [];
+        isSpeakingRef.current = false;
+        resumeListeningSoon(250);
+        return;
+      }
 
-      recognition.onstart = () => {
-        setIsListening(true);
-        setTranscript("");
-      };
+      const sentence = speechQueueRef.current.shift()!;
+      isSpeakingRef.current = true;
+      setVisualState("speaking");
+      setStatusText("Speaking... (tap Interrupt or say 'Stop')");
+      echoGuardRef.current.recordSpoken(sentence);
 
-      recognition.onresult = (event: SpeechRecognitionEvent) => {
-        let finalTranscript = "";
-        let interimTranscript = "";
-
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const result = event.results[i];
-          if (result.isFinal) {
-            finalTranscript += result[0].transcript;
-          } else {
-            interimTranscript += result[0].transcript;
-          }
+      try {
+        const utt = new SpeechSynthesisUtterance(sentence);
+        const bestVoice = selectBestVoice(voicesRef.current, langCode);
+        if (bestVoice) {
+          utt.voice = bestVoice;
+          utt.lang = bestVoice.lang;
+        } else {
+          utt.lang = speechLangCodes[langCode] || "en-IN";
         }
+        utt.rate = 1.04;
+        utt.pitch = 1.0;
 
-        setTranscript(finalTranscript || interimTranscript);
+        utt.onend = () => {
+          echoGuardRef.current.markAudible();
+          playNextChunk(langCode);
+        };
+        utt.onerror = () => {
+          playNextChunk(langCode);
+        };
+        window.speechSynthesis.speak(utt);
+      } catch {
+        playNextChunk(langCode);
+      }
+    },
+    [resumeListeningSoon]
+  );
 
-        if (finalTranscript.trim()) {
-          streamResponse(finalTranscript.trim(), capturedImage);
-        }
-      };
+  // Instant barge-in / interrupt while JARVIS is speaking
+  const interruptSpeech = useCallback(
+    (markCut = true) => {
+      abortFetchRef.current?.abort();
+      abortFetchRef.current = null;
+      speechQueueRef.current = [];
+      isSpeakingRef.current = false;
+      isProcessingRef.current = false;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (markCut) setWasInterrupted(true);
+      if (shouldLoopRef.current) {
+        setVisualState("listening");
+        setStatusText("Listening to you...");
+        resumeListeningSoon(180);
+      } else {
+        setVisualState("idle");
+        setStatusText("Interrupted — tap to speak again");
+      }
+    },
+    [resumeListeningSoon]
+  );
 
-      recognition.onerror = (event) => {
-        console.warn("Speech recognition notice:", event.error);
-        setIsListening(false);
+  const speakFullReply = useCallback(
+    (text: string, langCode: SupportedLanguage) => {
+      splitterRef.current = new SentenceSplitter();
+      const chunks = [
+        ...splitterRef.current.feed(text),
+        ...splitterRef.current.flush(),
+      ];
+      if (!chunks.length) {
+        resumeListeningSoon(300);
+        return;
+      }
+      speechQueueRef.current = chunks;
+      if (!isSpeakingRef.current) {
+        playNextChunk(langCode);
+      }
+    },
+    [playNextChunk, resumeListeningSoon]
+  );
 
-        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          toast({
-            variant: "destructive",
-            title: "Microphone Access Required",
-            description: "Please allow microphone permissions in your browser to speak with the guide.",
+  // Main JARVIS Voice -> Multi-Agent Tool Call -> Instant Clause Speech
+  const processVoiceQuery = useCallback(
+    async (userMessage: string, image: string | null = null) => {
+      const cleaned = userMessage.trim();
+      if (!cleaned && !image) return;
+
+      const targetLang = autoDetect ? detectLanguage(cleaned, language) : language;
+      if (autoDetect && targetLang !== language) setLanguage(targetLang);
+
+      setFinalUserText(cleaned || "Identify this monument photo");
+      setPartialTranscript("");
+      setReplyText("");
+      setWasInterrupted(false);
+      setExecutedAgents([]);
+      setExecutedTools([]);
+      setVisualState("thinking");
+      setStatusText("Understanding your request...");
+      setActiveAgent("Orchestrator");
+      isProcessingRef.current = true;
+
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      speechQueueRef.current = [];
+      isSpeakingRef.current = false;
+
+      abortFetchRef.current?.abort();
+      const controller = new AbortController();
+      abortFetchRef.current = controller;
+
+      try {
+        // If an image is attached, route through multimodal streaming voice-guide endpoint
+        if (image) {
+          setVisualState("executing");
+          setStatusText("Analyzing monument architecture...");
+          setActiveAgent("Vision Recognition Agent");
+          const resp = await fetch(getApiUrl("/api/ai/voice-guide"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              message: cleaned,
+              image,
+              language: targetLang,
+              conversationHistory: history.slice(-6),
+            }),
           });
-          setIsConversationActive(false);
-          shouldRestartRef.current = false;
-          setShowTextInput(true);
+          if (!resp.ok || !resp.body) throw new Error("Vision request failed");
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let assembled = "";
+          splitterRef.current = new SentenceSplitter();
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+              if (!line.startsWith("data: ")) continue;
+              const raw = line.slice(6).trim();
+              if (raw === "[DONE]") break;
+              try {
+                const parsed = JSON.parse(raw);
+                const delta = parsed.choices?.[0]?.delta?.content || "";
+                if (delta) {
+                  assembled += delta;
+                  setReplyText(assembled);
+                  const ready = splitterRef.current.feed(delta);
+                  if (ready.length) {
+                    speechQueueRef.current.push(...ready);
+                    if (!isSpeakingRef.current) playNextChunk(targetLang);
+                  }
+                }
+              } catch {
+                // ignore partial JSON
+              }
+            }
+          }
+          const tail = splitterRef.current.flush();
+          if (tail.length) {
+            speechQueueRef.current.push(...tail);
+            if (!isSpeakingRef.current) playNextChunk(targetLang);
+          }
+          setHistory((prev) => [
+            ...prev.slice(-8),
+            { role: "user", content: cleaned || "Photo query" },
+            { role: "assistant", content: assembled },
+          ]);
+          setCapturedImage(null);
           return;
         }
 
-        if (shouldRestartRef.current && event.error !== "aborted") {
-          setTimeout(() => {
-            if (shouldRestartRef.current) startListening();
-          }, 800);
-        }
-      };
+        // Standard voice query -> JARVIS multi-agent orchestrator with real tool execution
+        setVisualState("executing");
+        setStatusText("Researching & executing travel agents...");
+        const resp = await fetch(getApiUrl("/api/ai/jarvis-agent"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            messages: [...history.slice(-8), { role: "user", content: cleaned }],
+            language: autoDetect ? "auto" : targetLang,
+            preferences: { preferredLanguage: targetLang },
+          }),
+        });
+        if (!resp.ok) throw new Error("JARVIS agent unavailable");
 
-      recognition.onend = () => {
-        setIsListening(false);
-      };
+        const data = await resp.json();
+        const usedLang = (data.language as SupportedLanguage) || targetLang;
+        if (autoDetect && usedLang !== language) setLanguage(usedLang);
 
-      recognition.start();
-    } catch (e) {
-      console.warn("Recognition start catch:", e);
-      setIsListening(false);
+        setReplyText(data.reply || "");
+        setExecutedAgents(data.agents || []);
+        setExecutedTools(data.tools || []);
+        setActiveAgent(data.agents?.[0]?.name || null);
+        setHistory((prev) => [
+          ...prev.slice(-8),
+          { role: "user", content: cleaned },
+          { role: "assistant", content: data.reply || "" },
+        ]);
+        isProcessingRef.current = false;
+        speakFullReply(data.reply || "", usedLang);
+      } catch (err: any) {
+        if (err?.name === "AbortError") return;
+        setVisualState("error");
+        setStatusText("Couldn't reach AI engine — try again");
+        toast({
+          variant: "destructive",
+          title: "Voice Guide Notice",
+          description: "Could not complete request. Check your connection and retry.",
+        });
+        setTimeout(() => {
+          if (shouldLoopRef.current) resumeListeningSoon(600);
+          else setVisualState("idle");
+        }, 1200);
+      } finally {
+        isProcessingRef.current = false;
+      }
+    },
+    [autoDetect, history, language, playNextChunk, resumeListeningSoon, setLanguage, speakFullReply, toast]
+  );
+
+  // Start Web Speech Recognition safely with echo guard + continuous loop
+  const startRecognition = useCallback(() => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setShowTextInput(true);
+      setVisualState("idle");
+      setStatusText("Speech recognition unavailable — use text below");
+      shouldLoopRef.current = false;
+      setIsConversationActive(false);
+      return;
     }
-  }, [createRecognition, isSpeaking, capturedImage, streamResponse, toast]);
 
-  const stopListening = useCallback(() => {
     try {
       recognitionRef.current?.abort();
     } catch {
       // ignore
     }
-    setIsListening(false);
+
+    try {
+      const rec = new SR();
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.lang = speechLangCodes[language] || "en-IN";
+      recognitionRef.current = rec;
+
+      rec.onstart = () => {
+        if (!isSpeakingRef.current && !isProcessingRef.current) {
+          setVisualState("listening");
+          setStatusText("Listening to you...");
+        }
+      };
+
+      rec.onresult = (event: SpeechRecognitionEvent) => {
+        let finalStr = "";
+        let interimStr = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const r = event.results[i];
+          if (r.isFinal) finalStr += r[0].transcript;
+          else interimStr += r[0].transcript;
+        }
+        const live = (finalStr || interimStr).trim();
+        if (!live) return;
+
+        // Sonia-inspired barge-in check while speaking
+        if (isSpeakingRef.current) {
+          if (echoGuardRef.current.isInterruptCommand(live)) {
+            interruptSpeech(true);
+            return;
+          }
+          if (echoGuardRef.current.isLikelyEcho(live, true)) return;
+        }
+
+        setPartialTranscript(live);
+        if (finalStr.trim() && !echoGuardRef.current.isLikelyEcho(finalStr, isSpeakingRef.current)) {
+          processVoiceQuery(finalStr.trim(), capturedImage);
+        }
+      };
+
+      rec.onerror = (ev) => {
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          shouldLoopRef.current = false;
+          setIsConversationActive(false);
+          stopMicMeter();
+          setShowTextInput(true);
+          setVisualState("error");
+          setStatusText("Microphone permission blocked — type below");
+          toast({
+            variant: "destructive",
+            title: "Microphone Access Required",
+            description: "Please allow microphone permissions or type your question below.",
+          });
+          return;
+        }
+        if (shouldLoopRef.current && ev.error !== "aborted" && !isSpeakingRef.current && !isProcessingRef.current) {
+          resumeListeningSoon(700);
+        }
+      };
+
+      rec.onend = () => {
+        if (shouldLoopRef.current && !isSpeakingRef.current && !isProcessingRef.current) {
+          resumeListeningSoon(350);
+        }
+      };
+
+      rec.start();
+    } catch {
+      setVisualState("error");
+      setStatusText("Mic initialization failed — tap to retry");
+    }
+  }, [capturedImage, interruptSpeech, language, processVoiceQuery, resumeListeningSoon, stopMicMeter, toast]);
+
+  const startConversation = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.resume();
+    }
+    shouldLoopRef.current = true;
+    setIsConversationActive(true);
+    setVisualState("listening");
+    setStatusText("Listening to you...");
+    startMicMeter();
+    startRecognition();
+  }, [startMicMeter, startRecognition]);
+
+  const stopConversation = useCallback(() => {
+    shouldLoopRef.current = false;
+    setIsConversationActive(false);
+    abortFetchRef.current?.abort();
+    speechQueueRef.current = [];
+    isSpeakingRef.current = false;
+    isProcessingRef.current = false;
+    try {
+      recognitionRef.current?.abort();
+    } catch {
+      // ignore
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    stopMicMeter();
+    setPartialTranscript("");
+    setActiveAgent(null);
+    setVisualState("idle");
+    setStatusText("Ready — Tap the core to speak");
+  }, [stopMicMeter]);
+
+  // Proactive monument nudge from geofencing
+  useEffect(() => {
+    if (location.state?.proactiveMonument) {
+      const m = location.state.proactiveMonument;
+      processVoiceQuery(`Tell me about ${m.title}`, null);
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location.state?.proactiveMonument]);
+
+  // Clean up on unmount
+  useEffect(() => {
+    return () => {
+      stopConversation();
+      stopCamera();
+    };
   }, []);
 
-  const startConversation = () => {
-    try {
-      // Resume audio context/speech synthesis on user click
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.resume();
-      }
-      setIsConversationActive(true);
-      shouldRestartRef.current = true;
-      startListening();
-      toast({
-        title: "🎙️ Voice Guide Ready",
-        description: "Speak naturally — your travel guide is listening!",
-      });
-    } catch (e) {
-      console.error("Start conversation error:", e);
-    }
-  };
-
-  const stopConversation = () => {
-    try {
-      shouldRestartRef.current = false;
-      setIsConversationActive(false);
-      stopListening();
-      speechQueueRef.current = [];
-      isCurrentlySpeakingRef.current = false;
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-      setIsSpeaking(false);
-      setIsProcessing(false);
-    } catch (e) {
-      console.error("Stop conversation error:", e);
-    }
-  };
-
-  // Camera capture with validation
+  // Camera handling
   const startCamera = async () => {
     try {
       let stream: MediaStream;
@@ -699,25 +617,21 @@ const VoiceGuide: FC<VoiceGuideProps> = ({
           audio: false,
         });
       } catch {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false,
-        });
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
       streamRef.current = stream;
       setCameraActive(true);
-    } catch (err) {
-      console.error("Camera access error:", err);
+    } catch {
       toast({
         variant: "destructive",
-        title: "Camera Access Error",
-        description: "Could not open camera. You can also click 'Upload Photo' to select an image from your device.",
+        title: "Camera Unavailable",
+        description: "You can click 'Upload Photo' to identify any monument.",
       });
     }
   };
 
   const stopCamera = () => {
-    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     setCameraActive(false);
@@ -732,38 +646,20 @@ const VoiceGuide: FC<VoiceGuideProps> = ({
 
   const captureImage = () => {
     if (!videoRef.current || !canvasRef.current) return;
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-
-    const width = video.videoWidth || video.clientWidth || 640;
-    const height = video.videoHeight || video.clientHeight || 480;
-
-    if (width === 0 || height === 0) {
-      toast({
-        variant: "destructive",
-        title: "Camera Initializing",
-        description: "Please wait 1 second for the camera preview to settle.",
-      });
-      return;
-    }
-
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.drawImage(video, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-      if (dataUrl && dataUrl.length > 500) {
-        setCapturedImage(dataUrl);
-        stopCamera();
-        identifyMonumentPhoto(dataUrl);
-      } else {
-        toast({
-          variant: "destructive",
-          title: "Capture Error",
-          description: "Could not capture image data. Please try again.",
-        });
-      }
+    const v = videoRef.current;
+    const c = canvasRef.current;
+    const w = v.videoWidth || v.clientWidth || 640;
+    const h = v.videoHeight || v.clientHeight || 480;
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(v, 0, 0, w, h);
+    const dataUrl = c.toDataURL("image/jpeg", 0.85);
+    if (dataUrl && dataUrl.length > 500) {
+      setCapturedImage(dataUrl);
+      stopCamera();
+      processVoiceQuery("Identify this monument, its location, and historical highlights.", dataUrl);
     }
   };
 
@@ -771,212 +667,159 @@ const VoiceGuide: FC<VoiceGuideProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
       if (dataUrl && dataUrl.length > 500) {
         setCapturedImage(dataUrl);
-        identifyMonumentPhoto(dataUrl, file.name);
+        processVoiceQuery(`Identify this monument. Filename hint: ${file.name}`, dataUrl);
       }
     };
     reader.readAsDataURL(file);
     e.target.value = "";
   };
 
-  const identifyMonumentPhoto = async (dataUrl: string, fileHint?: string) => {
-    const prompt = `Identify this monument or tourist place in Odisha/India from the photo. State the exact monument name, location, and key historical or architectural significance in 2 concise sentences. ${fileHint ? `Photo filename hint: ${fileHint}` : ""}`;
-    toast({ title: "🔍 Identifying Monument...", description: "Analyzing architectural highlights..." });
-    await streamResponse(prompt, dataUrl);
+  const handleCoreClick = () => {
+    if (visualState === "speaking") {
+      interruptSpeech(true);
+    } else if (isConversationActive) {
+      stopConversation();
+    } else {
+      startConversation();
+    }
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!textInput.trim() || isProcessing) return;
-    const query = textInput.trim();
+    if (!textInput.trim()) return;
+    const q = textInput.trim();
     setTextInput("");
-    setTranscript(query);
-    streamResponse(query, capturedImage);
+    processVoiceQuery(q, capturedImage);
   };
 
-  const currentGuide = guideTitles[language] || guideTitles.en;
-
-  const isActive = isListening || isSpeaking || isProcessing;
-
   return (
-    <div className="max-w-2xl mx-auto p-4">
-      <Card className="glass-card shadow-2xl overflow-hidden border-none text-foreground bg-card/60 backdrop-blur-xl">
-        <CardHeader className="text-center pb-2 pt-6">
-          {/* Language Selector */}
-          <div className="flex justify-center mb-6">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted/60 border border-border/50 shadow-sm">
+    <div className="max-w-3xl mx-auto">
+      <Card className="rounded-3xl border border-border/60 bg-card/75 backdrop-blur-xl shadow-2xl overflow-hidden">
+        <CardHeader className="pb-2 pt-5 px-4 sm:px-6">
+          {/* Top Voice Controls Strip */}
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+            <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-muted/60 border border-border/50">
               <Globe className="w-3.5 h-3.5 text-primary" />
               <Select value={language} onValueChange={(val) => setLanguage(val as SupportedLanguage)}>
-                <SelectTrigger className="w-[115px] h-7 text-xs border-0 bg-transparent shadow-none focus:ring-0 px-1">
+                <SelectTrigger className="w-[155px] h-7 text-xs border-0 bg-transparent shadow-none focus:ring-0 px-1 font-medium">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-h-72">
                   {Object.entries(languageLabels).map(([code, label]) => (
-                    <SelectItem key={code} value={code}>
+                    <SelectItem key={code} value={code} className="text-xs">
                       {label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="flex items-center gap-1.5">
+              {visualState === "speaking" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => interruptSpeech(true)}
+                  className="h-8 text-xs rounded-full gap-1.5 px-3"
+                >
+                  <Hand className="w-3.5 h-3.5" />
+                  Interrupt
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                onClick={() => setIsMuted((m) => !m)}
+                title={isMuted ? "Unmute AI Voice" : "Mute AI Voice"}
+                className="h-8 w-8 rounded-full"
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5 text-muted-foreground" /> : <Volume2 className="w-3.5 h-3.5 text-primary" />}
+              </Button>
+            </div>
           </div>
 
-          {/* Main Voice Circle with Audio Visualization */}
-          <div className="mx-auto mb-6 relative flex items-center justify-center" style={{ width: 180, height: 180 }}>
-            {/* Animated Dynamic Rings */}
-            {isActive && (
-              <>
-                <div
-                  ref={ring3Ref}
-                  className="absolute inset-0 rounded-full border-2 border-primary/20 pointer-events-none transition-transform duration-100 ease-out"
-                  style={{ opacity: 0.25 }}
-                />
-                <div
-                  ref={ring2Ref}
-                  className="absolute inset-0 rounded-full border-2 border-primary/30 pointer-events-none transition-transform duration-100 ease-out"
-                  style={{ opacity: 0.4 }}
-                />
-                <div
-                  ref={ring1Ref}
-                  className="absolute inset-0 rounded-full border-2 border-primary/40 pointer-events-none transition-transform duration-100 ease-out"
-                  style={{ opacity: 0.6 }}
-                />
-              </>
-            )}
+          {/* JARVIS Core Visualizer */}
+          <JarvisVisualizer
+            state={visualState}
+            audioLevel={audioLevel}
+            statusText={statusText}
+            activeAgent={activeAgent}
+            onClick={handleCoreClick}
+            size="lg"
+            className="py-2"
+          />
 
-            {/* Pulsing ambient glow */}
-            {isActive && (
-              <div className={cn(
-                "absolute inset-2 rounded-full blur-xl transition-opacity duration-300 pointer-events-none",
-                isListening ? "bg-primary/30 animate-pulse" :
-                  isSpeaking ? "bg-accent/40 animate-pulse" :
-                    "bg-primary/20 animate-spin"
-              )} />
-            )}
-
-            {/* Main Interactive Button */}
-            <button
-              onClick={isConversationActive ? stopConversation : startConversation}
-              disabled={isProcessing && !isSpeaking}
-              type="button"
-              className={cn(
-                "relative w-36 h-36 rounded-full flex flex-col items-center justify-center gap-1.5 transition-all duration-300 focus:outline-none select-none",
-                isProcessing && !isSpeaking
-                  ? "bg-muted/80 cursor-wait shadow-lg"
-                  : isSpeaking
-                    ? "bg-gradient-to-br from-amber-500 to-orange-600 cursor-pointer shadow-[0_0_40px_rgba(249,115,22,0.4)] scale-105 active:scale-95"
-                    : isListening
-                      ? "bg-gradient-to-br from-primary to-primary/80 cursor-pointer shadow-[0_0_40px_rgba(var(--primary),0.5)] scale-105 active:scale-95 animate-pulse"
-                      : isConversationActive
-                        ? "bg-primary/70 cursor-pointer shadow-lg hover:bg-primary/80"
-                        : "bg-gradient-to-br from-primary to-orange-600 cursor-pointer shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95"
-              )}
-            >
-              {isProcessing && !isSpeaking ? (
-                <Loader2 className="w-10 h-10 text-primary-foreground animate-spin" />
-              ) : isSpeaking ? (
-                <AudioLines className="w-10 h-10 text-white animate-pulse" />
-              ) : isListening ? (
-                <Radio className="w-10 h-10 text-white animate-pulse" />
-              ) : isConversationActive ? (
-                <MicOff className="w-10 h-10 text-white" />
-              ) : (
-                <Mic className="w-10 h-10 text-white" />
-              )}
-              <span className="text-xs font-semibold text-white tracking-wide">
-                {isProcessing && !isSpeaking ? currentGuide.thinking : isSpeaking ? currentGuide.speaking : isListening ? currentGuide.listening : isConversationActive ? currentGuide.tapToStop : currentGuide.tapToTalk}
-              </span>
-            </button>
-
-            {/* Active pulsing status badge */}
-            {isConversationActive && (
-              <div className="absolute -bottom-1 -right-1 w-5 h-5 bg-emerald-500 rounded-full border-2 border-background shadow-md">
-                <div className="absolute inset-0.5 bg-emerald-400 rounded-full animate-ping opacity-75" />
-              </div>
-            )}
-          </div>
-
-          <CardTitle className="text-xl font-bold bg-gradient-to-r from-primary to-orange-500 bg-clip-text text-transparent">
-            {currentGuide.title}
-          </CardTitle>
-          <CardDescription className="text-xs mt-1 flex items-center justify-center gap-1.5 text-muted-foreground">
-            <Volume2 className="w-3.5 h-3.5 text-primary" />
-            <span>{currentGuide.subtitle}</span>
-          </CardDescription>
+          {/* Live Partial Transcript Line (inspired by sonia-assistant) */}
+          {partialTranscript && (
+            <div className="mt-1 px-4 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-2 mx-auto max-w-md italic">
+              <Mic className="w-3 h-3 animate-pulse shrink-0" />
+              <span className="truncate">"{partialTranscript}"</span>
+            </div>
+          )}
         </CardHeader>
 
-        <CardContent className="space-y-3 pb-6">
-          {/* Transcript Display */}
-          {transcript && (
-            <div className="glass-panel rounded-xl p-3 border-transparent bg-muted/30">
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground/80 mb-0.5 font-semibold">{currentGuide.youSaid}</p>
-              <p className="text-xs text-foreground font-medium italic">"{transcript}"</p>
+        <CardContent className="space-y-4 px-4 sm:px-6 pb-6">
+          {/* Last User Utterance */}
+          {finalUserText && (
+            <div className="rounded-2xl bg-muted/40 border border-border/50 px-4 py-2.5">
+              <p className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground mb-0.5">You said</p>
+              <p className="text-sm text-foreground font-medium">"{finalUserText}"</p>
             </div>
           )}
 
-          {/* Response Display */}
-          {response && (
-            <div className="glass-panel rounded-xl p-3 border-transparent bg-primary/5 border border-primary/20">
-              <div className="flex items-center gap-1.5 mb-1">
-                <Sparkles className="w-3.5 h-3.5 text-primary" />
-                <p className="text-[10px] uppercase tracking-wider text-primary font-bold">{currentGuide.guideReply}</p>
+          {/* JARVIS Reply + Executed Agent Cards */}
+          {(replyText || executedTools.length > 0) && (
+            <div className="rounded-2xl bg-primary/5 border border-primary/20 px-4 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-primary" />
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-primary font-bold">
+                    JARVIS Response {wasInterrupted ? "· Interrupted" : ""}
+                  </p>
+                </div>
               </div>
-              <p className="text-xs text-foreground/90 leading-relaxed font-sans">{response}</p>
+              {replyText && <p className="text-sm text-foreground/95 leading-relaxed">{replyText}</p>}
+              <AgentToolCards agents={executedAgents} tools={executedTools} />
             </div>
           )}
 
-          {/* Fallback Type Input when mic is unavailable or user prefers typing */}
+          {/* Text fallback input */}
           {(showTextInput || !isSpeechSupported) && (
-            <form onSubmit={handleManualSubmit} className="flex gap-2 pt-1">
+            <form onSubmit={handleManualSubmit} className="flex gap-2">
               <Input
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder={currentGuide.placeholder}
-                disabled={isProcessing}
-                className="h-9 text-xs rounded-xl bg-background/70 border-border/60 focus-visible:ring-primary"
+                placeholder="Type in any of 15 languages (e.g., Plan 3 days in Puri under ₹5,000)..."
+                className="h-10 text-xs sm:text-sm rounded-2xl bg-background/80"
               />
-              <Button type="submit" size="sm" disabled={!textInput.trim() || isProcessing} className="h-9 px-3 rounded-xl gap-1.5">
+              <Button type="submit" size="sm" disabled={!textInput.trim()} className="h-10 px-4 rounded-2xl gap-1.5">
                 <Send className="w-3.5 h-3.5" />
-                <span>Ask</span>
+                Ask
               </Button>
             </form>
           )}
 
-          {/* Camera / Photo Section */}
+          {/* Camera Preview / Captured Landmark */}
           {capturedImage && (
-            <div className="relative rounded-2xl overflow-hidden border border-primary/30 shadow-lg bg-black/60">
-              <img
-                src={capturedImage}
-                alt="Captured Landmark"
-                className="w-full h-44 object-cover"
-                onError={() => {
-                  setCapturedImage(null);
-                  toast({ variant: "destructive", title: "Image Error", description: "Image preview failed to load." });
-                }}
-              />
-              <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-[11px] font-medium text-white shadow">
-                <Sparkles className="w-3 h-3 text-primary animate-pulse" />
-                <span>Captured Landmark</span>
-              </div>
+            <div className="relative rounded-2xl overflow-hidden border border-primary/30 bg-black/60">
+              <img src={capturedImage} alt="Captured Landmark" className="w-full h-44 object-cover" />
               <div className="absolute top-2 right-2 flex items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-7 text-xs gap-1 rounded-full bg-black/75 hover:bg-black/90 text-white backdrop-blur-md border border-white/10"
-                  onClick={() => identifyMonumentPhoto(capturedImage)}
+                  className="h-7 text-xs gap-1 rounded-full bg-black/75 text-white border border-white/15"
+                  onClick={() => processVoiceQuery("Re-identify this monument in detail.", capturedImage)}
                 >
                   <RefreshCw className="w-3 h-3" />
-                  Re-identify
+                  Re-scan
                 </Button>
-                <Button
-                  size="icon"
-                  variant="destructive"
-                  className="h-7 w-7 rounded-full shadow-md"
-                  onClick={() => setCapturedImage(null)}
-                >
+                <Button size="icon" variant="destructive" className="h-7 w-7 rounded-full" onClick={() => setCapturedImage(null)}>
                   <X className="w-3.5 h-3.5" />
                 </Button>
               </div>
@@ -984,63 +827,44 @@ const VoiceGuide: FC<VoiceGuideProps> = ({
           )}
 
           {cameraActive && (
-            <div className="relative rounded-2xl overflow-hidden bg-black border border-primary/40 shadow-xl">
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                onLoadedMetadata={(e) => (e.target as HTMLVideoElement).play().catch(() => {})}
-                className="w-full h-48 object-cover"
-              />
-              <div className="absolute inset-x-4 top-4 bottom-14 border border-dashed border-white/30 rounded-xl pointer-events-none flex items-center justify-center">
-                <span className="text-[11px] text-white/90 bg-black/60 px-2.5 py-0.5 rounded-full backdrop-blur-sm">Point at monument</span>
-              </div>
-              <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2">
-                <Button onClick={captureImage} size="sm" className="gap-1.5 h-8 text-xs rounded-full px-4 font-semibold shadow-lg">
-                  <Camera className="w-3.5 h-3.5" />
-                  Capture & Identify
+            <div className="relative rounded-2xl overflow-hidden bg-black border border-primary/40">
+              <video ref={videoRef} autoPlay playsInline muted className="w-full h-48 object-cover" />
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-2">
+                <Button onClick={captureImage} size="sm" className="rounded-full h-8 text-xs gap-1.5 px-4">
+                  <Camera className="w-3.5 h-3.5" /> Capture & Identify
                 </Button>
-                <Button onClick={stopCamera} size="sm" variant="outline" className="gap-1 h-8 text-xs rounded-full bg-background/80 hover:bg-background">
-                  <CameraOff className="w-3.5 h-3.5" />
-                  Cancel
+                <Button onClick={stopCamera} size="sm" variant="outline" className="rounded-full h-8 text-xs bg-background/85">
+                  <CameraOff className="w-3.5 h-3.5 mr-1" /> Cancel
                 </Button>
               </div>
             </div>
           )}
 
           {!cameraActive && !capturedImage && (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <Button onClick={startCamera} variant="outline" size="sm" className="w-full gap-2 rounded-xl h-10 border-primary/30 hover:border-primary/60 bg-primary/5 hover:bg-primary/10">
+            <div className="grid grid-cols-2 gap-2">
+              <Button onClick={startCamera} variant="outline" size="sm" className="rounded-xl h-10 gap-2 border-primary/30 bg-primary/5 hover:bg-primary/10">
                 <Camera className="w-4 h-4 text-primary" />
-                <span>Open Camera</span>
+                Scan Monument
               </Button>
-              <Button onClick={() => fileInputRef.current?.click()} variant="outline" size="sm" className="w-full gap-2 rounded-xl h-10 border-border/60 hover:border-primary/50">
+              <Button onClick={() => fileInputRef.current?.click()} variant="outline" size="sm" className="rounded-xl h-10 gap-2">
                 <Upload className="w-4 h-4 text-primary" />
-                <span>Upload Photo</span>
+                Upload Photo
               </Button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
+              <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
             </div>
           )}
 
           <canvas ref={canvasRef} className="hidden" />
 
-          {/* Quick toggle to type or speak */}
-          <div className="flex items-center justify-between pt-1 px-1 text-[11px] text-muted-foreground/70">
-            <span>{currentGuide.speakNotice}</span>
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 px-1">
+            <span>Full-duplex · Echo Guard active · Say "Stop" to interrupt</span>
             <button
               type="button"
-              onClick={() => setShowTextInput(!showTextInput)}
-              className="text-primary hover:underline flex items-center gap-1 font-medium ml-2"
+              onClick={() => setShowTextInput((s) => !s)}
+              className="text-primary hover:underline flex items-center gap-1 font-medium"
             >
               <MessageSquare className="w-3 h-3" />
-              <span>{showTextInput ? "Hide text" : "Type question"}</span>
+              {showTextInput ? "Hide text" : "Type instead"}
             </button>
           </div>
         </CardContent>
